@@ -163,7 +163,7 @@ Preview the installation (read-only), then add --erase-android to install:
 
 系统盘的大小由布局和目标平板的分区算出，所以构建时要知道平板的容量：
 
-- `--model`：`opd2413`（默认，OnePlus Pad 2 Pro）、`opd2409`（OPPO Pad 4 Pro）或 `opd2415`（OnePlus Pad 3）。型号决定 macOS 分区的大小和型号专用的原厂文件，安装器从平板的分区表认出型号，和安装包不符时拒绝；
+- `--model` 可选 `opd2413`（默认，OnePlus Pad 2 Pro）、`opd2409`（OPPO Pad 4 Pro）或 `opd2415`（OnePlus Pad 3）。型号决定 macOS 分区的大小和型号专用的原厂文件。安装器会拒绝型号不符的安装包。
 - `--disk-gib 256` 或 `512`（默认 512）选标准容量，分别是 60817408 和 124196864 个扇区（4096 字节一扇区）；平板的扇区数与此不同时，用 `--disk-sectors` 给出，它优先于 `--disk-gib`。有的 256 GB 平板是 61716480 个扇区。从 Release 下载 `installer.img`，平板[进入 fastboot](INSTALL.md#进入-fastboot) 后运行 `python3 tools/install inspect --serial SERIAL --installer-image installer.img`（只读），输出里的 `Disk: N sectors` 就是扇区数；
 - `--android-gib`：Android `userdata` 的大小，至少 16，默认 16；
 - `--linux-gib`：Linux 两个分区的总大小，大于 60，其中 `linux_rootfs` 固定 60，全新安装建议至少 68；升级已装的系统时传平板上两个 Linux 分区的实际总大小（例如旧版本的 64 + 1 GiB 传 65）；默认把 `userdata` 之后的空间在 Linux 和 macOS 之间对半分（相差不超过 8 MiB）。
@@ -308,6 +308,12 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 ## 从电脑安装
 
+如果调整过 `super` 大小，请在 `tools/build bundle` 和 `tools/install` 中都指定实际型号，例如 `--model opd2413`。安装、更新、检查、续装和恢复时都带上这个参数。平板端界面无法从未知布局判断型号。
+
+安装包从原厂 `super` 末尾开始计算 `--android-gib` 的配额。缩小 `super` 会给 `userdata` 腾出等量空间，扩大会占用等量空间。扩大后请在构建和安装时同步调高 `--android-gib`，为 `userdata` 实际保留至少 16 GiB。macOS 分区大小仍须与安装包一致。
+
+使用 `--model` 更新时，请让 `tools/build bundle` 从本目录的源码构建 `installer.img`。上游原版镜像内的更新程序不支持这个参数。
+
 平板停在 bootloader fastboot，连上电脑。
 
 ### 先预览
@@ -380,7 +386,7 @@ python3 tools/install --serial SERIAL --bundle ~/erhai-macos/build/bundle-macos 
 
 | 分区 | 全新安装时 |
 | --- | --- |
-| `userdata`、`metadata` | 擦除。`userdata` 缩到 16 GiB 或 `--android-gib` 指定的大小 |
+| `userdata`、`metadata` | 擦除。`userdata` 的基础配额为 16 GiB 或 `--android-gib` 指定的值，实际容量随 `super` 的变化调整 |
 | `userdata` 之后的空间 | 重新划分：含 Linux 时建 `linux_rootfs`（60 GiB）和 `linux_data`；然后是 `macos_esp`（1 GiB）、`macos_nvram`（8 MiB）和 `macos` |
 | `boot_a` | 先放 RAM 安装环境，试启动通过后写入最终的启动镜像，整分区读回核对，再[标记为“启动成功”](INSTALL.md#会写哪些分区) |
 | `init_boot_a`、`vendor_boot_a` | 不写。含 Android 的布局要求它们是原厂内容，否则拒绝安装 |
@@ -653,7 +659,7 @@ python3 tools/install restore-android --serial SERIAL \
 | `Installer USB serial did not appear` | 120 秒内没有出现安装环境的 USB 串口 | 换数据线或 USB 口，确认 udev 规则已装；仍不行用 `--port` 指定（Linux `/dev/ttyACM0`，macOS `/dev/cu.usbmodem…`） |
 | `Multiple serial devices; select one with --port` | 电脑上有多个可能的串口 | 用 `--port` 指定 |
 | `Wrong tablet model`、`Wrong board project ID`、`Serial port belongs to a different tablet` | 不是受支持的机型，或 `--serial` 不是这台平板 | 核对型号和 `fastboot devices` 的序列号 |
-| `The GPT matches no supported model: super ends at sector N …` | 分区表里 `super` 的结束位置不是任何受支持型号的原厂值，认不出型号 | 什么都没写。带完整输出提 Issue |
+| `The GPT matches no supported model: super ends at sector N …` | `super` 的结束位置与所有支持机型的原厂值都不同 | 如果主动调整过大小，在电脑端用 `--model` 指定实际型号。否则请报告分区表异常 |
 | `Project ID … is not one of the …'s` | 分区表认出的型号和项目号对不上 | 什么都没写。带完整输出提 Issue |
 | `This bundle is for the …; build one for this tablet with --model …` | 安装包是为别的型号构建的 | 按提示加 `--model` 重新构建 |
 | `The boot firmware cannot build a memory map from this tablet's device tree` | 启动固件无法处理这台平板的设备树 | 什么都没写。提 Issue |

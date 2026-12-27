@@ -3,12 +3,13 @@
 each start.
 
 The installer environment, which has mkapfs, runs this file for an update from a host and for one on the tablet."""
+import argparse
 import os
 from pathlib import Path
 import runpy
 import sys
 
-from layout import CFG, MACOS_NAME, need, parse, validate
+from layout import CFG, MACOS_NAME, VARIANTS, need, parse, validate
 from transport import LocalSerial
 
 REPO = Path(__file__).resolve().parents[2]
@@ -38,16 +39,16 @@ def write_store(shell, device, update, steps, wrote=None):
     shell.run(f'blockdev --flushbufs {device}')
 
 
-def macos_device(shell):
+def macos_device(shell, model=None):
     """The macos partition, by its name and type in a partition table that is one of ours."""
     table = parse(shell.run('installer-device inspect', quiet=True))
-    need(validate(table).endswith('macos'), 'macOS is not installed here')
+    need(validate(table, model=model).endswith('macos'), 'macOS is not installed here')
     return CFG['disk'] + str(table.part(MACOS_NAME).number)
 
 
-def main(shell, assembly):
+def main(shell, assembly, model=None):
     """ASSEMBLY: build-support/tablet.py, which has the environment's programs and the volumes' UUIDs."""
-    device = macos_device(shell)
+    device = macos_device(shell, model)
     path = shell.path(device)
     with path.open('rb') as disk:
         pages = system_disk.store_pages(disk.seek(0, os.SEEK_END))
@@ -59,4 +60,6 @@ def main(shell, assembly):
 
 
 if __name__ == '__main__':
-    main(LocalSerial(), runpy.run_path(str(REPO / 'tools/build-support/tablet.py')))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--model', choices=VARIANTS)
+    main(LocalSerial(), runpy.run_path(str(REPO / 'tools/build-support/tablet.py')), parser.parse_args().model)

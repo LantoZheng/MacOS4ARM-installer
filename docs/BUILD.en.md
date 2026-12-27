@@ -163,7 +163,7 @@ A bundle can be large and contains Apple files and the account data of the build
 
 The system disk's size follows from the layout and the target tablet's partitions, so the build needs to know the tablet's capacity:
 
-- `--model`: `opd2413` (default, OnePlus Pad 2 Pro), `opd2409` (OPPO Pad 4 Pro) or `opd2415` (OnePlus Pad 3). The model decides the size of the macOS partition and the model's own stock files; the installer identifies the model from the tablet's partition table and refuses a bundle for another;
+- `--model` selects `opd2413` (default, OnePlus Pad 2 Pro), `opd2409` (OPPO Pad 4 Pro) or `opd2415` (OnePlus Pad 3). The model determines the macOS partition size and stock files. The installer refuses a bundle for another model.
 - `--disk-gib 256` or `512` (default 512) picks a standard capacity, 60817408 or 124196864 sectors of 4096 bytes; when the tablet has another number, give it with `--disk-sectors`, which takes precedence over `--disk-gib`. Some 256 GB tablets have 61716480 sectors. To read it, download `installer.img` from the Release, [enter fastboot](INSTALL.en.md#entering-fastboot) and run `python3 tools/install inspect --serial SERIAL --installer-image installer.img` (read-only): the number is in the line `Disk: N sectors`;
 - `--android-gib`: the size of Android's `userdata`, at least 16, default 16;
 - `--linux-gib`: the total size of the two Linux partitions, more than 60, of which `linux_rootfs` takes a fixed 60; at least 68 is recommended for a fresh installation. To upgrade an installed system, pass the actual total of the tablet's two Linux partitions (65 for the 64 + 1 GiB of older versions); by default the space after `userdata` is split evenly between Linux and macOS (within 8 MiB).
@@ -308,6 +308,12 @@ The environment downloads the prebuilt archives (checked against the embedded li
 
 ## Installing from a computer
 
+If you resized `super`, give the actual model to both `tools/build bundle` and `tools/install`, for example `--model opd2413`. Include it on install, update, inspect, resume and restore commands. The tablet UI cannot identify an unknown layout.
+
+The bundle measures `--android-gib` from the stock end of `super`. Shrinking `super` adds the released space to `userdata`. Enlarging it subtracts the same amount. Leave at least 16 GiB of actual `userdata` by increasing `--android-gib` equally for the build and install. The macOS partition must still match the bundle.
+
+For updates with `--model`, let `tools/build bundle` build `installer.img` from this checkout. An unmodified release image lacks the model option in its update helper.
+
 Put the tablet in bootloader fastboot and connect it.
 
 ### Preview first
@@ -380,7 +386,7 @@ On an error the output ends with a Python error; the useful part is the last lin
 
 | Partition | On a fresh installation |
 | --- | --- |
-| `userdata`, `metadata` | Erased. `userdata` shrinks to 16 GiB or the size given with `--android-gib` |
+| `userdata`, `metadata` | Erased. The base allocation for `userdata` is 16 GiB or the value of `--android-gib`, adjusted for any change to `super` |
 | The space after `userdata` | Repartitioned: with Linux, `linux_rootfs` (60 GiB) and `linux_data`; then `macos_esp` (1 GiB), `macos_nvram` (8 MiB) and `macos` |
 | `boot_a` | First the RAM installer environment; after the trial boot passes, the final boot image, read back in full, then [marked as started successfully](INSTALL.en.md#partitions-written) |
 | `init_boot_a`, `vendor_boot_a` | Not written. Layouts with Android require them to be stock and refuse otherwise |
@@ -653,7 +659,7 @@ When the installer fails after starting the RAM installer environment (a preview
 | `Installer USB serial did not appear` | The USB serial port of the installer environment did not appear within 120 seconds | Try another cable or USB port and make sure the udev rule is installed; otherwise name the port with `--port` (Linux `/dev/ttyACM0`, macOS `/dev/cu.usbmodem…`) |
 | `Multiple serial devices; select one with --port` | The computer has more than one candidate port | Name it with `--port` |
 | `Wrong tablet model`, `Wrong board project ID`, `Serial port belongs to a different tablet` | Not a supported model, or `--serial` is not this tablet | Check the model and the serial number in `fastboot devices` |
-| `The GPT matches no supported model: super ends at sector N …` | `super` does not end where the stock table of any supported model ends it, so the model is not known | Nothing was written. Open an issue with the full output |
+| `The GPT matches no supported model: super ends at sector N …` | The end of `super` matches no stock model | For an intentional resize, specify the tablet's `--model` on the computer. Otherwise report the unexpected layout |
 | `Project ID … is not one of the …'s` | The model the partition table shows and the project ID do not agree | Nothing was written. Open an issue with the full output |
 | `This bundle is for the …; build one for this tablet with --model …` | The bundle was built for another model | Rebuild with the `--model` given |
 | `The boot firmware cannot build a memory map from this tablet's device tree` | The boot firmware cannot handle this tablet's device tree | Nothing was written. Open an issue |
