@@ -1794,10 +1794,12 @@ class Protocol(unittest.TestCase):
 
     def test_account_only_when_seeding_data(self):
         server = setup.Server(lambda line: None, mark=lambda: None)
+        server.esp = {}
         server.probe = mock.Mock()
         server.layouts = lambda: dict(screen='layouts')
         server.confirm = lambda: dict(screen='confirm')
         server.online = lambda: True
+        server.send(dict(screen='welcome'))
         server.handle(dict(action='mode', value='reinstall-macos'))
         server.handle(dict(action='layout', id='macos'))
         self.assertEqual(server.current()['screen'], 'account')
@@ -1813,6 +1815,7 @@ class Protocol(unittest.TestCase):
         server.handle(dict(action='default_account'))
         self.assertFalse(server.account)
         for mode in ('update', 'restore-android'):
+            server.send(dict(screen='welcome'))
             server.handle(dict(action='mode', value=mode))
             self.assertEqual(server.current()['screen'], 'confirm')
 
@@ -1823,6 +1826,7 @@ class Protocol(unittest.TestCase):
                               installer_options={}, mark=lambda: None)
         server.esp = {}
         server.probe = type('Probe', (), {'installed_layout': lambda self: 'macos', 'new_macos': lambda self: None})()
+        server.send(dict(screen='welcome'))
         server.handle(dict(action='mode', value='update'))
         error = self.check(sent[-1])
         self.assertEqual((error['screen'], error['step']), ('error', 'check'))
@@ -1983,6 +1987,21 @@ class Protocol(unittest.TestCase):
         server.worker.join()
         error = json.loads(sent[-1])
         self.assertEqual((error['screen'], error['detail']), ('error', 'could not restore read-only'))
+
+    def test_offline_retry_cannot_return_to_the_pre_install_layout(self):
+        server, sent, t = self.confirm_install()
+        t.assembly.assemble = mock.Mock(side_effect=RuntimeError('HTTP 404'))
+        server.handle(dict(action='confirm'))
+        server.worker.join()
+        self.assertEqual(json.loads(sent[-1])['screen'], 'error')
+        server.online = lambda: False
+        server.handle(dict(action='back'))
+        self.assertEqual(json.loads(sent[-1])['screen'], 'wifi')
+        self.assertFalse(json.loads(sent[-1])['can_back'])
+        self.assertNotEqual(server.history[-2]['screen'], 'confirm')
+        server.handle(dict(action='back'))
+        self.assertEqual(json.loads(sent[-1])['screen'], 'wifi')
+        self.assertFalse(json.loads(sent[-1])['can_back'])
 
     def test_an_error_shows_the_step_and_retry_carries_on(self):
         server, sent, t = self.confirm_install()
@@ -2530,6 +2549,34 @@ class SelfUpdate(unittest.TestCase):
         boot = self.press(server, action='retry')['installed']['boot']
         self.assertEqual(boot['default'], 'android')
         self.assertNotIn('saved', boot)
+
+    def test_wrong_screen_actions_keep_the_pending_release_check(self):
+        answer = threading.Event()
+
+        def latest():
+            answer.wait(10)
+            return Release('0.16.0').target
+
+        server = self.server(latest)
+        server.handle(dict(action='check_update'))
+        check = server.checking
+        try:
+            before = len(self.sent)
+            for action in (dict(action='wifi_scan'), dict(action='wifi_connect', ssid='home'),
+                           dict(action='default_system', value='macos')):
+                server.handle(action)
+            self.assertEqual(len(self.sent), before)
+            self.assertIs(server.checking, check)
+        finally:
+            answer.set()
+            check.join(10)
+        self.assertEqual(self.sent[-1]['update_check']['state'], 'up_to_date')
+        self.state.write_text('{"state":"DISCONNECTED"}')
+        self.assertEqual(self.press(server, action='online_update')['screen'], 'wifi')
+        before = len(self.sent)
+        for action in (dict(action='mode', value='install'), dict(action='check_update')):
+            server.handle(action)
+        self.assertEqual(len(self.sent), before)
 
     def test_what_a_release_check_finds_is_shown(self):
         found = Release('0.16.0').target
