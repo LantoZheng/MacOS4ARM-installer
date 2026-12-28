@@ -62,8 +62,8 @@ def main():
         dict(welcome_installed, installed=dict(welcome_installed['installed'], boot=dict(boot, default='android', saved=True))),
         {'tap': '已保存'}, {'tap': '立即重启'},
         welcome_installed, {'tap': '导入本地更新'},
-        *(step for m, label in zip(checks, ('正在导入本地更新…', '没有更新的本地安装包 (0.14.0)',
-                                            '无法导入本地更新：<urlopen error [Errno 101] Network unreachable>'))
+        *(step for m, label in zip(checks, ('正在检查更新…', '没有更新的安装环境 (0.14.0)',
+                                            '无法检查更新：<urlopen error [Errno 101] Network unreachable>'))
           for step in (m, {'tap': label})),
         {'tap': '重装 macOS'},
         first['layouts'], {'tap': 'Android + Ubuntu + macOS'}, {'tap': 'English · US'}, {'tap': '继续'},
@@ -131,20 +131,20 @@ def main():
     ]
     if run.returncode or got != want:
         sys.exit(f'exit {run.returncode}\n{run.stderr}\ngot  {got}\nwant {want}')
-    for language, change, title, note, importing in (
-            ('zh', '更改型号', '选择平板型号', '请查看平板机身上的型号标识，按实物标签选择。', '导入本地更新'),
+    for language, change, title, note, importing, online in (
+            ('zh', '更改型号', '选择平板型号', '请查看平板机身上的型号标识，按实物标签选择。', '导入本地更新', '在线检查更新'),
             ('en', 'Change model', 'Choose the tablet model', "Choose the model printed on the tablet's physical label.",
-             'Import local update')):
+             'Import local update', 'Check online')):
         model = first['model']
         sequence = [model, {'tap': title}, {'tap': note}]
         sequence += [{'tap': name.upper()} for name in model['models']]
         sequence += [{'tap': 'English' if language == 'zh' else '中文'},
                      {'tap': '中文' if language == 'zh' else 'English'}]
-        sequence += [welcome_installed, {'tap': change}, {'tap': importing}]
+        sequence += [welcome_installed, {'tap': change}, {'tap': importing}, {'tap': online}]
         expected = [{'action': 'model', 'value': name} for name in model['models']]
         expected += [{'action': 'lang', 'value': 'en' if language == 'zh' else 'zh'},
                      {'action': 'lang', 'value': language},
-                     {'action': 'change_model'}, {'action': 'check_update'}]
+                     {'action': 'change_model'}, {'action': 'check_update'}, {'action': 'online_update'}]
         check = subprocess.run([*command, '--lang', language],
                                input=''.join(json.dumps(m, ensure_ascii=False) + '\n' for m in sequence),
                                text=True, capture_output=True)

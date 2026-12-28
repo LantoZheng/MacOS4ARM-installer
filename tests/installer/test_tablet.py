@@ -1639,9 +1639,10 @@ class Protocol(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         host = Path(folder.name) / 'installer-host'
         with mock.patch.object(setup, 'HOST', host):
-            server = setup.Server(sent.append, reboot=reboots.append, mark=lambda: None, latest_release=latest)
-            server.welcome = lambda: dict(screen='welcome')
+            server = setup.Server(sent.append, reboot=reboots.append, mark=lambda: None, local_release=latest)
+            server.welcome = lambda: dict(screen='welcome', installed=dict(finished=True))
             server.online = lambda: True
+            server.send(server.welcome())
             watch = threading.Thread(target=server.watch_host, daemon=True)
             watch.start()
             server.handle(dict(action='check_update'))
@@ -2088,7 +2089,7 @@ class SelfUpdate(unittest.TestCase):
             self.assertEqual(read.call_args.args[0], 'installed')
             self.assertEqual(unpack.call_args.args[0], b'package')
         for version in ('0.15.0', '0.16.0'):
-            with self.assertRaisesRegex(ValueError, 'newer local installer'):
+            with self.assertRaisesRegex(ValueError, 'newer installer'):
                 self.update(t, Release(version))
         self.assertEqual(t.esp(), before)
         self.assertEqual(t.events, [])
@@ -2096,7 +2097,7 @@ class SelfUpdate(unittest.TestCase):
 
     # The interface.
 
-    def server(self, latest, online=True, directory=OWN_DIR, t=None):
+    def server(self, latest, online=True, directory=OWN_DIR, t=None, online_latest=None):
         t = t or self.tablet(directory)
         self.sent = []
         self.state = self.dir / 'net-state'
@@ -2108,7 +2109,7 @@ class SelfUpdate(unittest.TestCase):
         server = setup.Server(
             lambda line: self.sent.append(protocol.check(line)), net=str(net), release=dict(version='0.16.0', macos='27.3'),
             installer_options=dict(shell=shell, fastboot=RecordingFastboot(shell, CFG['disk']), work=self.dir / 'server'),
-            reboot=lambda action: None, mark=lambda: None, latest_release=latest)
+            reboot=lambda action: None, mark=lambda: None, latest_release=online_latest or (lambda: None), local_release=latest)
         with contextlib.redirect_stdout(self.log):
             server.start()
         return server
@@ -2221,6 +2222,14 @@ class SelfUpdate(unittest.TestCase):
             shown = self.press(server, action='mode', value='update')
             self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', mib))
 
+    def test_failed_adaptation_never_opens_esp_for_logging(self):
+        server = self.server(lambda: None)
+        server.installer, server.mode = server.probe, 'update-installer'
+        with mock.patch.object(server.installer, 'esp') as esp:
+            server.fail('download', ValueError('incompatible installer'))
+            esp.assert_not_called()
+        self.assertIsNone(self.sent[-1]['log'])
+
     def test_an_old_log_does_not_describe_a_new_failure(self):
         server = self.server(lambda: None)
         server.installer = server.probe
@@ -2260,6 +2269,64 @@ class SelfUpdate(unittest.TestCase):
             shown = self.press(server, action='check_update')
         self.assertEqual((shown['screen'], shown['update_check']['state']), ('welcome', 'up_to_date'))
         self.assertEqual(self.press(server, action='back')['screen'], 'welcome')
+
+    def test_online_check_joins_wifi_before_discovering_a_release(self):
+        release = dict(version='0.17.0', image_url='https://release.example/installer.img',
+                       sums_url='https://release.example/PREBUILT-SHA256SUMS', tag='v0.17.0')
+        latest = mock.Mock(return_value=release)
+        server = self.server(mock.Mock(side_effect=AssertionError('local import accessed')), online=False,
+                             online_latest=latest)
+        shown = self.press(server, action='online_update')
+        self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', 192))
+        latest.assert_not_called()
+        with mock.patch.object(server, 'erhai_net', return_value=''):
+            shown = self.press(server, action='wifi_connect', ssid='Home', psk='', proxy='')
+        latest.assert_called_once_with()
+        self.assertEqual((shown['screen'], shown['mode'], shown['target_version']),
+                         ('confirm', 'update-installer', '0.17.0'))
+        self.assertEqual(shown['erase'], [])
+        self.assertTrue(server.needs_network())
+
+    def test_online_failure_keeps_the_local_import_available(self):
+        server = self.server(lambda: Release('0.17.0').target,
+                             online_latest=mock.Mock(side_effect=OSError('network unavailable')))
+        shown = self.press(server, action='online_update')
+        self.assertEqual((shown['screen'], shown['update_check']['state']), ('welcome', 'error'))
+        shown = self.press(server, action='check_update')
+        self.assertEqual((shown['screen'], shown['target_version']), ('confirm', '0.17.0'))
+        self.assertFalse(server.needs_network())
+        self.assertEqual(server.download_bytes(), 0)
+
+    def test_online_result_is_discarded_after_local_import_is_selected(self):
+        answer = threading.Event()
+
+        def latest():
+            answer.wait(10)
+            return dict(version='9.0.0', image_url='https://release.example/installer.img')
+
+        server = self.server(lambda: Release('0.17.0').target, online_latest=latest)
+        with contextlib.redirect_stdout(self.log):
+            server.handle(dict(action='online_update'))
+            check = server.checking
+            self.assertEqual(self.sent[-1]['update_check']['state'], 'checking')
+            shown = self.press(server, action='check_update')
+            self.assertEqual(shown['target_version'], '0.17.0')
+            answer.set()
+            check.join(10)
+        self.assertEqual((self.sent[-1]['screen'], self.sent[-1]['target_version']), ('confirm', '0.17.0'))
+
+    def test_update_discovery_requires_a_finished_welcome_screen(self):
+        local, online = mock.Mock(), mock.Mock()
+        server = self.server(local, online_latest=online)
+        self.press(server, action='mode', value='install')
+        for action in ('check_update', 'online_update'):
+            self.assertEqual(self.press(server, action=action)['screen'], 'layouts')
+        self.press(server, action='back')
+        server.history[-1]['installed']['finished'] = False
+        for action in ('check_update', 'online_update'):
+            self.press(server, action=action)
+        local.assert_not_called()
+        online.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -32,7 +32,7 @@
 
 enum {
     S_HEADER, S_FOOTER, S_HERO, S_PROJECT_VERSION, S_START, S_OTHER_LANG, S_THIS_TABLET, S_MODEL,
-    S_CHOOSE_MODEL, S_MODEL_NOTE, S_CHANGE_MODEL, S_LOCAL_PACKAGE, S_IMPORT, S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
+    S_CHOOSE_MODEL, S_MODEL_NOTE, S_CHANGE_MODEL, S_LOCAL_PACKAGE, S_IMPORT, S_ONLINE_UPDATE, S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
     S_BATTERY, S_PLUGGED, S_UNFINISHED,
     S_MAINTAIN, S_INSTALLED, S_THIS_RELEASE, S_LAYOUT_TITLE, S_RESIZE,
     S_RESIZE_TITLE, S_RESIZE_NOTE, S_RANGE, S_REST, S_REGION, S_CONTINUE, S_BACK, S_WIFI_TITLE,
@@ -146,9 +146,10 @@ static const char *const STR[S_COUNT][2] = {
     [S_REBOOT_MENU] = { "重启", "Restart" },
     [S_REBOOT_IN] = { "%d 秒后自动重启", "Restarting in %d s" },
     [S_CHECK_UPDATE] = { "导入本地更新", "Import local update" },
-    [S_CHECKING] = { "正在导入本地更新…", "Checking the local package…" },
-    [S_UP_TO_DATE] = { "没有更新的本地安装包 (%s)", "No newer local package (%s)" },
-    [S_CHECK_ERR] = { "无法导入本地更新：%s", "Could not import local update: %s" },
+    [S_ONLINE_UPDATE] = { "在线检查更新", "Check online" },
+    [S_CHECKING] = { "正在检查更新…", "Checking for updates…" },
+    [S_UP_TO_DATE] = { "没有更新的安装环境 (%s)", "No newer installer (%s)" },
+    [S_CHECK_ERR] = { "无法检查更新：%s", "Could not check for updates: %s" },
     [S_UNMARKED] = { "没能把 A 槽标记为“启动成功”。平板照常启动；以后如果停在 fastboot，在电脑上运行：\n"
                      "fastboot --set-active=a\nfastboot reboot",
                      "Slot A could not be marked as started successfully. The tablet starts as usual; if it later stops "
@@ -540,11 +541,13 @@ static void build_welcome(const cJSON *m)
         box(left, 0, 0, 1, 12, -1, -1, 0, 0);
         lv_obj_t *row = stack(left, LV_FLEX_FLOW_ROW, 32);
         button(row, 360, 130, T(S_OTHER_LANG), 0, on_lang, NULL);
-        if (finished)   /* an installation that stopped is carried on first */
-            button(row, 600, 130, T(S_CHECK_UPDATE), 0, on_action, "check_update");
         button(row, 360, 130, T(saved ? S_RESTART_NOW : S_REBOOT_MENU), 0, on_reboot, NULL);
-        if (finished)
+        if (finished) {   /* an installation that stopped is carried on first */
+            row = stack(left, LV_FLEX_FLOW_ROW, 32);
+            button(row, 600, 130, T(S_ONLINE_UPDATE), 0, on_action, "online_update");
+            button(row, 600, 130, T(S_CHECK_UPDATE), 0, on_action, "check_update");
             text(left, T(S_LOCAL_PACKAGE), F44, C_MUTED, 1500);
+        }
         const cJSON *uc = cJSON_GetObjectItemCaseSensitive(m, "update_check");
         const char *st = jstr(uc, "state");
         if (st && !strcmp(st, "checking")) {

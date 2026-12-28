@@ -26,6 +26,7 @@ import shlex
 import shutil
 import struct
 import tempfile
+import urllib.request
 import uuid
 import zlib
 
@@ -54,6 +55,9 @@ ENV = ('Image', 'initramfs.img', 'erhai.dtb', 'cmdline')
 SAVED_FILES = ('identity/IDENTITY.BIN', 'sensors/erhai-sensors.pack', 'kept/unixnu.toml')
 MIN_BATTERY = 30
 MODES = ('update', 'reinstall-macos', 'install', 'restore-android', 'update-installer')
+RELEASES_API = 'https://api.github.com/repos/yzddmr6/onepluspad-2pro-macos/releases'
+# Linux sends a SYN at 0, 1, 3 and 7 s (initial RTO 1 s, RFC 6298 2.1, doubled each time): four tries.
+RELEASE_TIMEOUT = 15
 # Language, locale and time zone of each region the installer offers; the Wi-Fi country code is the locale's region.
 REGIONS = {
     'zh_CN': ('zh-Hans', 'zh_CN', 'Asia/Shanghai'),
@@ -91,6 +95,37 @@ def parse_version(text):
     """Parse a release tag or version string ('v0.16.0' or '0.16.0') into (major, minor, patch), or None."""
     match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', (text or '').strip())
     return tuple(int(part) for part in match.groups()) if match else None
+
+
+def latest_release(releases_url=RELEASES_API):
+    """Newest published stable release with both installer assets."""
+    request = urllib.request.Request(
+        releases_url,
+        headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'onepluspad-2pro-macos'},
+    )
+    with urllib.request.urlopen(request, timeout=RELEASE_TIMEOUT) as response:
+        entries = json.loads(response.read().decode('utf-8'))
+    best = None
+    for entry in entries if isinstance(entries, list) else ():
+        if not isinstance(entry, dict) or entry.get('draft') or entry.get('prerelease'):
+            continue
+        tag = entry.get('tag_name') or ''
+        parsed = parse_version(tag)
+        if not parsed:
+            continue
+        by_name = {a.get('name'): a for a in entry.get('assets') or () if isinstance(a, dict)}
+        sums, img = by_name.get('PREBUILT-SHA256SUMS'), by_name.get('installer.img')
+        if not (sums and img and sums.get('browser_download_url') and img.get('browser_download_url')):
+            continue
+        candidate = (parsed, dict(
+            version='.'.join(str(n) for n in parsed),
+            tag=tag,
+            sums_url=sums['browser_download_url'],
+            image_url=img['browser_download_url'],
+        ))
+        if best is None or candidate[0] > best[0]:
+            best = candidate
+    return best[1] if best else None
 
 
 def attribute(path):
@@ -450,7 +485,10 @@ class TabletInstaller(main.Installer):
         def check(part):
             self.channel.run(f'erhai-self-image {quote(staged)} --from {quote(part)}')
         size = int(self.fb.variable('partition-size:boot_a'), 16)
-        module['download'](own['url'], image, module['Progress'](None, 'download', size), check)
+        if image.is_file():  # A USB host can seed the same release in the transaction's RAM cache.
+            check(image)
+        else:
+            module['download'](own['url'], image, module['Progress'](None, 'download', size), check)
         image.unlink()
         return staged
 
@@ -503,19 +541,49 @@ class TabletInstaller(main.Installer):
         package = data_package.read_package(self.installed_system(), size + CFG['sector_bytes'])
         return local_update.unpack(package, size)
 
+    def stage_online(self, staged, own):
+        """Verify both upstream images before deriving the local changes and applying them in RAM."""
+        import online_update
+        module, release = self.assembly(), self.target_release
+        size = int(self.fb.variable('partition-size:boot_a'), 16)
+        progress = module['Progress'](self.events.transferred, 'download', 2 * size)
+
+        def extract(directory, image_url, sums_url):
+            sums = directory.with_suffix('.sums')
+            module['download'](sums_url, sums, module['Progress'](None, 'download', 0), lambda part: None)
+            expected = module['parse_sha256sums'](sums.read_text())
+            sha = expected.get('installer.img')
+            need(sha, 'PREBUILT-SHA256SUMS lists no installer.img')
+
+            def verify(part):
+                need(part.stat().st_size == size and main.digest(part) == sha, f'{image_url}: wrong size or SHA-256')
+            image = directory.with_suffix('.img')
+            module['download'](image_url, image, progress, verify)
+            self.channel.run(f'erhai-self-image {quote(directory)} --from {quote(image)} --any')
+            image.unlink()
+            return expected
+
+        reference = self.work / 'reference'
+        extract(reference, own['url'], own['url'].rsplit('/', 1)[0] + '/PREBUILT-SHA256SUMS')
+        sums = extract(staged, release['image_url'], release['sums_url'])
+        online_update.adapt(reference, staged, release['version'], sums=sums)
+
     def update_installer(self):
-        """Switch the boot menu to the local image verified at import and restart at the menu."""
+        """Stage the signed local package or adapt a verified release before taking the ESP for writing."""
         self.events.step('check')
         self.check_power()
-        release = self.target_release
-        need(release and parse_version(release['version']) > parse_version(self.own_env()[0]['version']),
-             'A newer local installer is required')
+        release, own = self.target_release, self.own_env()[0]
+        need(release and parse_version(release['version']) > parse_version(own['version']),
+             'A newer installer is required')
         self.events.step('download')
         staged, image = self.work / 'installer-env', self.work / 'installer.img'
-        image.write_bytes(release['image'])
-        digest = main.digest(image)
-        need(digest == release['sha256'], f"installer.img: SHA-256 {digest}, expected {release['sha256']}")
-        self.channel.run(f'erhai-self-image {quote(staged)} --from {quote(image)} --any')
+        if 'image' in release:
+            image.write_bytes(release['image'])
+            digest = main.digest(image)
+            need(digest == release['sha256'], f"installer.img: SHA-256 {digest}, expected {release['sha256']}")
+            self.channel.run(f'erhai-self-image {quote(staged)} --from {quote(image)} --any')
+        else:
+            self.stage_online(staged, own)
         directory = env_directory(release['version'], (staged / 'cmdline').read_text())
         with self.esp(write=True) as root:
             need((root / main.MENU).is_file(), 'Missing boot menu')

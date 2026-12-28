@@ -2053,6 +2053,11 @@ needs = ["APFSPROGS"]
 run = "python3 tests/installer/test_data_package.py"
 
 [[test]]
+name = "installer-online-update"
+paths = ["tools/installer/online_update.py", "tools/installer/tablet.py", "tests/installer/test_online_update.py"]
+run = "python3 tests/installer/test_online_update.py"
+
+[[test]]
 name = "installer-local-update"
 paths = ["tools/installer/local_update.py", "tools/installer-package", "tests/installer/test_local_update.py"]
 run = "python3 tests/installer/test_local_update.py"

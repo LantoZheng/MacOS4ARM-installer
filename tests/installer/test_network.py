@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import json
 import os
 from pathlib import Path
 import runpy
@@ -287,6 +288,59 @@ class ReleaseAssets(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'asset: .*No space left'):
             self.get()
         self.assertEqual(self.server.asked, [0])
+
+
+class TabletReleases(unittest.TestCase):
+    def test_only_complete_stable_releases(self):
+        assets = [dict(name=n, browser_download_url='https://example.org/' + n)
+                  for n in ('installer.img', 'PREBUILT-SHA256SUMS')]
+        entries = [dict(tag_name='v2.0.0', draft=True, assets=assets), dict(tag_name='v1.3.0', assets=assets[:1]),
+                   dict(tag_name='v1.2.0', prerelease=True, assets=assets), dict(tag_name='v1.1.0', assets=assets),
+                   dict(tag_name='v1.0.0', assets=assets)]
+        with mock.patch.object(urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(entries).encode())):
+            self.assertEqual(setup.tablet.latest_release()['version'], '1.1.0')
+
+    def test_incompatible_or_damaged_download_never_opens_esp(self):
+        import online_update
+        app = mock.Mock(spec=setup.tablet.TabletInstaller)
+        app.own_env.return_value = (dict(version='1.0.0', url='base/installer.img'), 'directory')
+        app.target_release = dict(version='1.1.0', image_url='new/installer.img', sums_url='new/PREBUILT-SHA256SUMS')
+        app.fb = mock.Mock()
+        app.fb.variable.return_value = '4'
+        app.channel, app.events = mock.Mock(), setup.tablet.Events()
+        app.stage_online = lambda staged, own: setup.tablet.TabletInstaller.stage_online(app, staged, own)
+
+        def download(url, path, progress, check):
+            if url.endswith('SUMS'):
+                path.write_text(hashlib.sha256(b'good').hexdigest() + '  installer.img\n')
+            else:
+                path.write_bytes(b'bad!' if url == damaged else b'good')
+            check(path)
+
+        app.assembly.return_value = dict(ASSEMBLY, download=download)
+        for damaged in ('base/installer.img', 'new/installer.img', None):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as folder, \
+                    mock.patch.object(online_update, 'adapt', side_effect=ValueError('incompatible')) as adapt:
+                app.work = Path(folder)
+                with self.assertRaisesRegex(ValueError, 'SHA-256' if damaged else 'incompatible'):
+                    setup.tablet.TabletInstaller.update_installer(app)
+                self.assertEqual(adapt.call_count, int(not damaged))
+                app.esp.assert_not_called()
+
+    def test_usb_seed_runs_the_same_self_image_check(self):
+        app = mock.Mock(spec=setup.tablet.TabletInstaller)
+        app.own_env.return_value = (dict(url='unused'), 'environment')
+        app.fb, app.channel = mock.Mock(), mock.Mock()
+        app.fb.variable.return_value = '4'
+        with tempfile.TemporaryDirectory() as folder:
+            app.work = Path(folder)
+            image = app.work / 'installer.img'
+            image.write_bytes(b'seed')
+            app.channel.run.side_effect = ValueError('damaged seed')
+            with self.assertRaisesRegex(ValueError, 'damaged seed'):
+                setup.tablet.TabletInstaller.prepare_env(app, False)
+            self.assertIn('erhai-self-image', app.channel.run.call_args.args[0])
+            self.assertNotIn('--any', app.channel.run.call_args.args[0])
 
 
 class SelfImage(unittest.TestCase):
