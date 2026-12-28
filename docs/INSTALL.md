@@ -16,7 +16,7 @@
 
 | 项目 | 要求 |
 | --- | --- |
-| 型号 | 一加平板 2 Pro（OPD2413）、OPPO Pad 4 Pro（OPD2409）或 OnePlus Pad 3（OPD2415）。刷了海外版 OxygenOS、项目号变为 24976 的 OPD2413 也可以。三个型号用同一个 `installer.img`，安装器从分区表认出型号，不用另外选 |
+| 型号 | 一加平板 2 Pro（OPD2413）、OPPO Pad 4 Pro（OPD2409）或 OnePlus Pad 3（OPD2415）。刷了海外版 OxygenOS、项目号变为 24976 的 OPD2413 也可以。三个型号用同一个 `installer.img`，首次启动时选择平板实际的 OPD 型号，不以 Android 固件或 `super` 大小判断 |
 | 内存与存储 | 8 GB、12 GB 或 16 GB 内存，256 GB 或 512 GB 存储 |
 | Bootloader | 已解锁 |
 | 活动槽 | A。`fastboot getvar current-slot` 显示 `a` |
@@ -34,7 +34,7 @@
 | 电脑 | Windows、macOS 或 Linux 都可以，只用来运行一次 `fastboot boot` |
 | 程序 | Google 的 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)，其中的 `fastboot` |
 | 连接 | 一根 USB-C 数据线 |
-| 网络 | 一个能上网的 Wi‑Fi（开放、WPA2 或 WPA3 个人网络）。平板从 GitHub（`github.com`、`objects.githubusercontent.com`）下载本版的预构建包和 `installer.img`，约 110 MiB；从 Apple 下载系统文件（`updates.cdn-apple.com`）和它们的解密密钥（`wkms-public.apple.com`），约 13 GiB。Wi‑Fi 屏上会写明这次要下载多少。访问不了 GitHub 的网络，见[平板连不上 GitHub 或下载很慢](FAQ.md#平板连不上-github-或下载很慢怎么办) |
+| 网络 | 一个能上网的 Wi‑Fi（开放、WPA2 或 WPA3 个人网络）。平板从 GitHub（`github.com`、`objects.githubusercontent.com`）下载本版的预构建包，首次安装还下载匹配的上游 `installer.img`，只取内核和设备树（合计约 110 MiB）；从 Apple 下载系统文件（`updates.cdn-apple.com`）和它们的解密密钥（`wkms-public.apple.com`），约 13 GiB。Wi‑Fi 屏上会写明这次要下载多少。访问不了 GitHub 的网络，见[平板连不上 GitHub 或下载很慢](FAQ.md#平板连不上-github-或下载很慢怎么办) |
 | 充电器 | 安装过程中一直接着 |
 
 ### 进入 fastboot
@@ -63,7 +63,7 @@ fastboot -s SERIAL getvar unlocked 2>&1
 
 ### 启动安装环境
 
-从本仓[最新 Release](https://github.com/yzddmr6/onepluspad-2pro-macos/releases/latest) 下载附件 `installer.img`，平板停在 fastboot、连上电脑后运行：
+从此私有 1.0.0 源码构建定制 `installer.img`，见[本地安装环境与更新包](BUILD.md#本地安装环境与更新包)。平板停在 fastboot、连上电脑后运行：
 
 ```sh
 fastboot -s SERIAL boot installer.img
@@ -76,6 +76,8 @@ fastboot -s SERIAL boot installer.img
 ### 在平板上安装
 
 界面是触控的，欢迎屏上的“English”或“中文”按钮切换界面语言。依次是：
+
+首次启动时选择平板实际的 OPD 型号。仅对同一磁盘复用已保存的选择，可在欢迎屏更改。选择本身不改分区；只有确认安装或更新安装环境时才保存到 ESP。
 
 1. **欢迎**：右边列出这台平板的型号、内存与存储、现有系统、电量和 Bootloader 状态，左边是“项目版本”。平板上还没装过本项目时，点“开始”；装过时，这里是几张选项卡，见[装好以后](#装好以后)。
 2. **选择布局**：四种布局各一张卡片，条上按比例画出各系统的大小，见下面的[布局](#布局)。下面一行是“语言与地区”：简体中文 · 中国大陆、繁體中文 · 台灣、English · US、English · UK、日本語 · 日本、한국어 · 대한민국。它决定装好的系统的语言、区域和时区，也决定 Wi‑Fi 按哪个国家的规定工作。选好后点“继续”；想给各系统换个大小，先点“调整大小”。
@@ -146,7 +148,7 @@ macOS 一栏是系统盘的大小；另有 1 GiB 的 `macos_esp` 和 8 MiB 的 `
 
 `fastboot boot installer.img` 启动的安装环境也是同样的选项。
 
-下面的“检查新版本”按钮查找更新的版本，见[升级](#升级)。上次的安装没有做完时不显示它，先选第一项把那次做完。
+下面的“导入本地更新”按钮读取更新版本的签名本地安装包，见[升级](#升级)。上次的安装没有做完时不显示它，先选第一项把那次做完。
 
 ## 升级
 
@@ -157,18 +159,21 @@ macOS 上的文件和设置都保留。怎么更新，看平板现在的版本�
 | 情况 | 怎么做 |
 | --- | --- |
 | 从 0.16.0 或更早的版本更新 | 还要用一次电脑：对新版本的 `installer.img` 运行 `fastboot boot`，选“更新到 N”，连 Wi‑Fi，按住开始 |
-| 从 0.17.0 或更新的版本更新 | 只用平板，按下面三步 |
+| 已运行此定制安装环境 | 在 macOS 中复制更新的本地包，再按下面步骤操作 |
 | 新版本换了 macOS 版本 | 同上，但要下载约 13 GiB，还要有空闲空间，见[换 macOS 版本](#换-macos-版本) |
 
-启动菜单里没有“安装与更新”的（从电脑安装，还没有在平板上更新过），也用一次电脑，之后就只用平板。
+还未运行此定制安装环境，或启动菜单里没有“安装与更新”的，需要先用一次电脑启动本地构建镜像。
 
 在平板上更新：
 
-1. 从启动菜单进“安装与更新”，点“检查新版本”，没有联网时先连 Wi‑Fi。只装 macOS 的布局，开机时按住音量键打开菜单，或者在 macOS 里运行 `sudo boot-switch next menu`。
-2. 有新版本时显示“更新安装环境到 N”，按住开始。平板下载新版本的 `installer.img`（96 MiB），核对后写进 ESP，换掉原来的安装环境。这一步不碰 macOS、Android、Ubuntu 和 `boot_a`；中途断网或断电，原来的安装环境照常能用，再做一次就从断开处接着下载。ESP 上放不下时不写，屏幕写明要多少、还剩多少。
-3. 点“重启”，平板停在启动菜单，再选“安装与更新”，这时启动的是新版本的安装环境。选“更新到 N”，按住开始。没有选时，平板过一会儿照常启动默认系统，以后随时可以从启动菜单进去做这一步。
+1. 按[构建文档](BUILD.md#本地安装环境与更新包)构建更新版本的定制安装环境和签名 `MacOS4ARM.zip`。在 macOS 中将 ZIP 原样复制到 `/Users/Shared/MacOS4ARM.zip`，不要解压或重新压缩。
+2. 重启进入“安装与更新”，点“导入本地更新”。只装 macOS 的布局，开机时按住音量键打开菜单，或在 macOS 中运行 `sudo boot-switch next menu`。导入只读取并验证包，不写磁盘；只接受比正在运行的安装环境更新的版本。
+3. 确认“更新安装环境到 N”，按住开始。此步只更换 ESP 上的安装环境，操作系统和 `boot_a` 不变；ESP 空间不足时不写入。
+4. 点“重启”，再次选择“安装与更新”，再选“更新到 N”并按住开始，才更新操作系统。此阶段仍需联网下载锁定的预构建包和 Apple 文件。
 
-macOS 版本不变时，“更新到 N”只下载内核集合要用的那一个 Apple 文件和本版的预构建包，一共约 45 MiB；ESP 上还没有这一版的安装环境时再加 `installer.img`（96 MiB）。然后在内存里重新生成启动载荷：
+每次更新安装环境都需要重新从本地源码构建，并使用此安装环境认可的签名包。此流程不会用上游安装器替换定制环境。压缩或加密的 ZIP 成员及不支持的 macOS Data 布局会被拒绝；恢复时用本地构建镜像通过 fastboot 启动。
+
+macOS 版本不变时，“更新到 N”只下载内核集合要用的那一个 Apple 文件和本版的预构建包，一共约 45 MiB。然后在内存里重新生成启动载荷：
 
 | 内容 | 更新时 |
 | --- | --- |

@@ -283,32 +283,30 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 Without `--prebuilt-sums` the environment carries no such list; the computer route can drive it, but it cannot install on the tablet.
 
-### Trying an unpublished version on the tablet
+### Local installer and update package
 
-The released `installer.img` fetches this version's assets (itself and the four prebuilt archives) from `v<VERSION>/` of the GitHub Release. To try a version that is not published yet on the tablet, build a test installer image that fetches them from your host:
+This private 1.0.0 variant needs its own source-built installer on first boot and after each installer change. Keep the upstream prebuilt archives and their original `PREBUILT-SHA256SUMS`; only the embedded list excludes `installer.img`, because the custom image differs from upstream:
 
-1. Make the prebuilt archives from the output directory of a source build (see the previous section):
+```sh
+sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
+python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-installer \
+  --prebuilt-sums /path/to/archive-sums
+```
 
-   ```sh
-   tools/build prebuilt --inputs /path/to/inputs --output /path/to/build --dist /path/to/serve/v$(cat VERSION)
-   ```
+Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The running custom environment is retained for installation on the ESP; an upstream installer does not replace it. Prebuilt archive downloads still use the release pins and checksums, and system installation still needs internet access. The host install route is unchanged.
 
-2. Build the test image from the same source, with `--release-base` set to an address the tablet can reach (without `v<VERSION>`), and put it in place of the output directory's `installer.img`:
+For later local updates, build the newer checkout and package its image with the original release checksum list, including the upstream `installer.img` entry:
 
-   ```sh
-   python3 tools/installer-build --inputs /path/to/inputs --output /path/to/test-installer \
-     --prebuilt-sums /path/to/serve/v$(cat VERSION)/PREBUILT-SHA256SUMS --release-base http://192.168.1.10:8000
-   cp /path/to/test-installer/installer.img /path/to/serve/v$(cat VERSION)/installer.img
-   ```
+```sh
+python3 tools/installer-package --image /path/to/ram-installer/installer.img \
+  --sums /path/to/release/PREBUILT-SHA256SUMS --output /path/to/MacOS4ARM.zip
+```
 
-3. Serve `/path/to/serve` from the host with any HTTP server, for example `python3 -m http.server 8000 --directory /path/to/serve`, reachable from the tablet's Wi‑Fi;
-4. `fastboot boot` the test image and follow [Installing on the tablet](INSTALL.en.md#installing-on-the-tablet).
-
-The environment downloads the prebuilt archives (checked against the embedded list) and the installation environment it writes to the ESP (`installer.img`, checked to be the one running) from `<URL>/v<VERSION>/`. Apple's files still come from Apple. Release images are built without `--release-base`.
+The tool uses the matching private signing key at `~/.config/MacOS4ARM/installer.ed25519`, outside the repository and package, and replaces the image checksum with the custom image's checksum in the signed package. It checks the embedded `VERSION`, `local_update.py` and `setup_server.py` against this checkout and the archive checksums against the supplied release list. Copy the ZIP unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS, then follow [Upgrade](INSTALL.en.md#upgrade). Only newer versions are accepted. Compressed or encrypted ZIP members are unsupported; use the packaging tool rather than a general ZIP application.
 
 ## Installing from a computer
 
-If you resized `super`, give the actual model to both `tools/build bundle` and `tools/install`, for example `--model opd2413`. Include it on install, update, inspect, resume and restore commands. The tablet UI cannot identify an unknown layout.
+If you resized `super`, give the actual model to both `tools/build bundle` and `tools/install`, for example `--model opd2413`. Include it on install, update, inspect, resume and restore commands. The custom tablet UI instead requires the physical OPD model to be selected.
 
 The bundle measures `--android-gib` from the stock end of `super`. Shrinking `super` adds the released space to `userdata`. Enlarging it subtracts the same amount. Leave at least 16 GiB of actual `userdata` by increasing `--android-gib` equally for the build and install. The macOS partition must still match the bundle.
 
@@ -880,7 +878,7 @@ The RAM installer environment:
 python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-installer
 ```
 
-It writes `installer.img`, `build.json`, `initramfs.list` and `esp/` (`Image`, `initramfs.img`, `erhai.dtb`, `cmdline`) for "Install and update" on the ESP. It uses the Linux kernel, device tree and firmware of the pinned OnePlus Ubuntu release's setup image (`[linux_boot]` in `pins/kernel-build.lock.toml`); `socinfo` and `apfs.ko` are compiled in the build container from the kernel source at the same commit with the kernel's own toolchain (`[[kernel_tool]]` in `pins/installer.lock.toml`), and the build stops when their configuration differs from the one the kernel carries; `apfs.ko` also gets the compatibility patch in `boot/installer/patches/`. The userland is the Ubuntu arm64 packages pinned in `pins/installer.lock.toml` (BusyBox, partitioning and filesystem tools, Wi‑Fi, Python 3.12), plus the touch interface (`boot/installer/ui/`, inputs in `pins/installer-ui.lock.toml`), statically linked APFS tools and the repository sources the installer runs. It needs Docker. `--session-seconds` changes the idle exit time (default 900 seconds); for `--prebuilt-sums` and `--release-base` see [Prebuilt archives](#prebuilt-archives) and [Trying an unpublished version on the tablet](#trying-an-unpublished-version-on-the-tablet).
+It writes `installer.img`, `build.json`, `initramfs.list` and `esp/` (`Image`, `initramfs.img`, `erhai.dtb`, `cmdline`) for "Install and update" on the ESP. It uses the Linux kernel, device tree and firmware of the pinned OnePlus Ubuntu release's setup image (`[linux_boot]` in `pins/kernel-build.lock.toml`); `socinfo` and `apfs.ko` are compiled in the build container from the kernel source at the same commit with the kernel's own toolchain (`[[kernel_tool]]` in `pins/installer.lock.toml`), and the build stops when their configuration differs from the one the kernel carries; `apfs.ko` also gets the compatibility patch in `boot/installer/patches/`. The userland is the Ubuntu arm64 packages pinned in `pins/installer.lock.toml` (BusyBox, partitioning and filesystem tools, Wi‑Fi, Python 3.12), plus the touch interface (`boot/installer/ui/`, inputs in `pins/installer-ui.lock.toml`), statically linked APFS tools and the repository sources the installer runs. It needs Docker. `--session-seconds` changes the idle exit time (default 900 seconds); for `--prebuilt-sums` see [Prebuilt archives](#prebuilt-archives) and [Local installer and update package](#local-installer-and-update-package).
 
 The bundle:
 

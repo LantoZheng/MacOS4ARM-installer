@@ -2831,6 +2831,15 @@ class Acceptance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not installed'):
             device(stock_table())
 
+    def test_isc_uses_the_validated_tablet_at_another_models_stock_endpoint(self):
+        table = distinct(plan(model_stock_table(MODEL_SUPER_LAST['opd2415']), 'macos', 0))
+        shell = types.SimpleNamespace(run=lambda command, quiet: captured(table))
+        target = CFG['disk'] + str(table.part(MACOS_NAME).number)
+        self.assertEqual(main.isc_volumes.macos_device(shell, 'opd2413'), target)
+        table.parts[13] = replace(table.parts[13], first=1)
+        with self.assertRaisesRegex(ValueError, 'Protected partition'):
+            main.isc_volumes.macos_device(shell, 'opd2413')
+
     def test_update_commits_the_system_only_when_it_reads_back(self):
         FakeSystem.changed = True
         FakeSystem.readback = '0' * 64

@@ -9,7 +9,7 @@ from pathlib import Path
 import runpy
 import sys
 
-from layout import CFG, MACOS_NAME, VARIANTS, need, parse, validate
+from layout import CFG, MACOS_NAME, VARIANTS, need, parse, validate, validate_layout
 from transport import LocalSerial
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,7 +42,10 @@ def write_store(shell, device, update, steps, wrote=None):
 def macos_device(shell, model=None):
     """The macos partition, by its name and type in a partition table that is one of ours."""
     table = parse(shell.run('installer-device inspect', quiet=True))
-    need(validate(table, model=model).endswith('macos'), 'macOS is not installed here')
+    # The caller verified the physical model against ABL. A resized super can end at another model's stock LBA.
+    need(model is None or model in VARIANTS, 'Unknown tablet model')
+    kind = validate(table) if model is None else validate_layout(table)
+    need(kind.endswith('macos'), 'macOS is not installed here')
     return CFG['disk'] + str(table.part(MACOS_NAME).number)
 
 

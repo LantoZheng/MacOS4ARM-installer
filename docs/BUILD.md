@@ -283,32 +283,30 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 不传 `--prebuilt-sums` 时安装环境里没有这份清单，只能由电脑路线驱动，不能在平板上安装。
 
-### 在平板上试装未发布的版本
+### 本地安装环境与更新包
 
-发布用的 `installer.img` 从 GitHub Release 的 `v<VERSION>/` 取本版的附件（它自己和四个预构建归档）。要在平板上试装还没发布的版本，编一个测试用的安装镜像，让它从主机取这些附件：
+此私有 1.0.0 版本首次启动及每次修改安装环境后，都需要从本地源码构建。保留上游预构建归档及原始 `PREBUILT-SHA256SUMS`；只有内嵌清单去掉 `installer.img`，因为定制镜像与上游不同：
 
-1. 在源码构建的输出目录上生成预构建包（见上一节）：
+```sh
+sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
+python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-installer \
+  --prebuilt-sums /path/to/archive-sums
+```
 
-   ```sh
-   tools/build prebuilt --inputs /path/to/inputs --output /path/to/build --dist /path/to/serve/v$(cat VERSION)
-   ```
+首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。正在运行的定制环境会保留用于安装到 ESP，不会被上游安装器替换。预构建归档仍按发布锁定版本和清单下载核对，系统安装仍需联网。电脑安装路线不变。
 
-2. 用同一份源码编测试镜像，`--release-base` 给平板能访问到的地址（不含 `v<VERSION>`），并用它替换输出目录里的 `installer.img`：
+以后本地更新时，构建更新版本的源码，用原始发布校验清单（含上游 `installer.img` 条目）打包：
 
-   ```sh
-   python3 tools/installer-build --inputs /path/to/inputs --output /path/to/test-installer \
-     --prebuilt-sums /path/to/serve/v$(cat VERSION)/PREBUILT-SHA256SUMS --release-base http://192.168.1.10:8000
-   cp /path/to/test-installer/installer.img /path/to/serve/v$(cat VERSION)/installer.img
-   ```
+```sh
+python3 tools/installer-package --image /path/to/ram-installer/installer.img \
+  --sums /path/to/release/PREBUILT-SHA256SUMS --output /path/to/MacOS4ARM.zip
+```
 
-3. 在主机上用任意 HTTP 服务提供 `/path/to/serve`，例如 `python3 -m http.server 8000 --directory /path/to/serve`，平板连的 Wi‑Fi 要能访问到它；
-4. `fastboot boot` 这个测试镜像，按[在平板上安装](INSTALL.md#在平板上安装)操作。
-
-安装环境从 `<URL>/v<VERSION>/` 下载预构建归档（按内嵌的清单核对）和写到 ESP 上的安装环境（`installer.img`，核对它就是正在运行的这一个）。Apple 的文件照常从 Apple 下载。发布用的镜像不加 `--release-base`。
+工具使用仓库和包之外的匹配签名私钥 `~/.config/MacOS4ARM/installer.ed25519`，将包中镜像校验值换成定制镜像的校验值后签名。工具会对照当前源码检查镜像中的 `VERSION`、`local_update.py` 和 `setup_server.py`，并对照提供的发布清单核验内嵌的归档校验值。在 macOS 中将 ZIP 原样复制到 `/Users/Shared/MacOS4ARM.zip`，按[升级](INSTALL.md#升级)操作。只接受更新版本；不支持压缩或加密的 ZIP 成员，请使用打包工具。
 
 ## 从电脑安装
 
-如果调整过 `super` 大小，请在 `tools/build bundle` 和 `tools/install` 中都指定实际型号，例如 `--model opd2413`。安装、更新、检查、续装和恢复时都带上这个参数。平板端界面无法从未知布局判断型号。
+如果调整过 `super` 大小，请在 `tools/build bundle` 和 `tools/install` 中都指定实际型号，例如 `--model opd2413`。安装、更新、检查、续装和恢复时都带上这个参数。定制平板端界面则要求选择实际 OPD 型号。
 
 安装包从原厂 `super` 末尾开始计算 `--android-gib` 的配额。缩小 `super` 会给 `userdata` 腾出等量空间，扩大会占用等量空间。扩大后请在构建和安装时同步调高 `--android-gib`，为 `userdata` 实际保留至少 16 GiB。macOS 分区大小仍须与安装包一致。
 
@@ -880,7 +878,7 @@ RAM 安装环境：
 python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-installer
 ```
 
-输出 `installer.img`、`build.json`、`initramfs.list`，以及 ESP 上“安装与更新”要用的 `esp/`（`Image`、`initramfs.img`、`erhai.dtb`、`cmdline`）。它用锁定的一加 Ubuntu 发布版（`pins/kernel-build.lock.toml` 的 `[linux_boot]`）setup 镜像里的 Linux 内核、设备树和固件；`socinfo` 和 `apfs.ko` 在构建容器里按同一提交的内核源码、用内核自己的工具链（`pins/installer.lock.toml` 的 `[[kernel_tool]]`）编译，配置与内核自带的配置不一致时构建停止；`apfs.ko` 另打 `boot/installer/patches/` 的兼容补丁。用户态是 `pins/installer.lock.toml` 锁定的 Ubuntu arm64 包（BusyBox、分区和文件系统工具、Wi‑Fi、Python 3.12），加上触控界面（`boot/installer/ui/`，输入见 `pins/installer-ui.lock.toml`）、静态链接的 APFS 工具和安装器要用的本仓源码。需要 Docker。`--session-seconds` 调整空闲退出的时间（默认 900 秒），`--prebuilt-sums` 和 `--release-base` 见[预构建包](#预构建包)和[在平板上试装未发布的版本](#在平板上试装未发布的版本)。
+输出 `installer.img`、`build.json`、`initramfs.list`，以及 ESP 上“安装与更新”要用的 `esp/`（`Image`、`initramfs.img`、`erhai.dtb`、`cmdline`）。它用锁定的一加 Ubuntu 发布版（`pins/kernel-build.lock.toml` 的 `[linux_boot]`）setup 镜像里的 Linux 内核、设备树和固件；`socinfo` 和 `apfs.ko` 在构建容器里按同一提交的内核源码、用内核自己的工具链（`pins/installer.lock.toml` 的 `[[kernel_tool]]`）编译，配置与内核自带的配置不一致时构建停止；`apfs.ko` 另打 `boot/installer/patches/` 的兼容补丁。用户态是 `pins/installer.lock.toml` 锁定的 Ubuntu arm64 包（BusyBox、分区和文件系统工具、Wi‑Fi、Python 3.12），加上触控界面（`boot/installer/ui/`，输入见 `pins/installer-ui.lock.toml`）、静态链接的 APFS 工具和安装器要用的本仓源码。需要 Docker。`--session-seconds` 调整空闲退出的时间（默认 900 秒），`--prebuilt-sums` 见[预构建包](#预构建包)和[本地安装环境与更新包](#本地安装环境与更新包)。
 
 安装包：
 

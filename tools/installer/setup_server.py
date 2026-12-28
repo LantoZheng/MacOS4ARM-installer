@@ -162,11 +162,11 @@ class Server(tablet.Events):
                  installer_options=None, mark=None, latest_release=None):
         self.send_line = send
         self.make = installer
-        self.options = installer_options or {}
+        self.options = dict(installer_options or {})
         self.net = net
         self.release = release or {}
         self.reboot_command = reboot or (lambda action: subprocess.run(['sh', '-c', f'sync; {action} -f']))
-        self.latest_release = latest_release or tablet.latest_release
+        self.latest_release = latest_release or (lambda: self.probe.local_release())
         self.log = Log()
         self.lock = threading.Lock()
         self.turn = threading.Lock()   # one action, or one release check's result, at a time
@@ -231,14 +231,24 @@ class Server(tablet.Events):
         with contextlib.redirect_stdout(self.log):
             try:
                 self.probe = self.make('install', **self.options)
-                self.probe.connect()
+                self.probe.inspect_local()
                 self.esp = self.probe.read_esp()
                 self.esp_ready = bool(self.esp)
                 self.stopped = self.esp.get('state') or {}
                 self.region = self.stopped.get('region', self.region)
-                self.send(self.welcome())
+                name = self.esp.get('model')
+                if name:
+                    self.select_model(name)
+                else:
+                    self.send(dict(screen='model', models=self.probe.models))
             except Exception as error:
                 self.fail('check', error)
+
+    def select_model(self, name):
+        self.probe.select_model(name)
+        self.options['model'] = name
+        self.history.clear()
+        self.send(self.welcome())
 
     def welcome(self, saved=False):
         probe = self.probe
@@ -278,7 +288,7 @@ class Server(tablet.Events):
         self.checking.start()
 
     def find_release(self):
-        """The release check, in a thread of its own: the buttons work while the network takes its time."""
+        """Read the local package while the welcome screen remains responsive."""
         latest = failure = None
         try:
             latest = self.latest_release()
@@ -397,9 +407,6 @@ class Server(tablet.Events):
                 return
         # Back from the next screen shows the list, not the connection that has finished.
         self.history[-1] = self.wifi()
-        if self.mode == 'check-update':
-            self.check_for_update()
-            return
         self.send(self.confirm())
 
     def use_proxy(self, url):
@@ -574,7 +581,16 @@ class Server(tablet.Events):
         if self.yield_to_host():
             return
         self.checking = None   # any other action leaves the welcome screen, or asks anew
-        if kind == 'default_system' and screen == 'welcome':
+        if screen == 'model':
+            if kind == 'model':
+                with contextlib.redirect_stdout(self.log):
+                    self.select_model(action.get('value'))
+            elif kind == 'retry':
+                self.resend()
+            return
+        if kind == 'change_model' and screen == 'welcome':
+            self.send(dict(screen='model', models=self.probe.models))
+        elif kind == 'default_system' and screen == 'welcome':
             boot = (self.current()['installed'] or {}).get('boot')
             target = action.get('value')
             if boot and target in boot['systems'] and target != boot['default']:
@@ -588,11 +604,8 @@ class Server(tablet.Events):
         elif kind == 'check_update':
             self.mode = 'check-update'
             self.change = self.target_release = None
-            if self.online():
-                self.check_for_update()
-            else:
-                self.send(self.wifi(networks=self.scan()))
-        elif kind == 'mode':
+            self.check_for_update()
+        elif kind == 'mode' and action.get('value') != 'update-installer':
             self.mode = action['value']
             self.change = self.target_release = None
             self.account = {}
@@ -658,7 +671,7 @@ class Server(tablet.Events):
         self.resend()
 
     def needs_network(self):
-        return self.mode != 'restore-android'
+        return self.mode not in ('restore-android', 'update-installer')
 
 
 def main():

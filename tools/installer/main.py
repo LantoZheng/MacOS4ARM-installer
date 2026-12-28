@@ -43,6 +43,7 @@ from layout import (
     show,
     stock,
     validate,
+    validate_layout,
 )
 import boot_slot
 import identity
@@ -205,26 +206,34 @@ class Installer:
         return projects
 
     def read_tablet(self, raw):
+        self.inspect_tablet(raw)
+        model = getattr(self.args, 'model', None)
+        self.existing = validate(self.table, model=model)
+        self.use_model(identify(self.table, model))
+
+    def inspect_tablet(self, raw):
         model = re.search(r'^MODEL=(.*)$', raw, re.M)
         cmdline = re.search(r'^CMDLINE=(.*)$', raw, re.M)
         product, codename = BOARD['CONFIG']['variants'][0]['product'], BOARD['DTS'].stem
         need(model and (model[1] == product or f',{codename}-' in model[1]), 'Wrong tablet model')
         need(cmdline is not None, 'Missing bootloader identity')
         words = cmdline[1].split()
-        projects = self.boot_identity(words)
+        self.projects = self.boot_identity(words)
         need('rdinit=/init' in words and 'erhai.installer=1' in words, 'Not running the RAM installer')
         mounts = raw.partition('\nMOUNTS\n')[2]
         need(not re.search(r'^/dev/(?:sd|disk/)', mounts, re.M), 'A storage filesystem is already mounted')
         self.raw = raw
         self.table = parse(raw)
+
+    def use_model(self, tablet):
+        self.model = tablet
+        projects = self.projects
         model = getattr(self.args, 'model', None)
-        self.existing = validate(self.table, model=model)
-        tablet = self.model = identify(self.table, model)
         self.model_args = ['--model', model] if model else []
         if projects is not None:
             need(any(pid in tablet['project_ids'] for pid in projects),
                  f'Project ID {", ".join(projects)} is not one of the {tablet["product"]}\'s '
-                 f'({", ".join(tablet["project_ids"])}), the model its GPT is from; nothing was written')
+                 f'({", ".join(tablet["project_ids"])}), the selected model; nothing was written')
         print(f'Model: {tablet["product"]} ({tablet["name"].upper()}), project ID {", ".join(projects or ["from the GPT"])}')
         if self.manifest is not None:
             built = VARIANTS.get(self.manifest.get('model'), {}).get('product', 'another model')
@@ -1400,7 +1409,7 @@ class Installer:
         need(self.owns_backup(record), 'Backup belongs to a different tablet or disk')
         need(digest(backup / 'table.txt') == record['table_sha256'], 'GPT backup differs from saved record')
         saved = parse((backup / 'table.txt').read_text())
-        kind = validate(saved, model=self.model['name'])
+        kind = validate_layout(saved)
         need(saved.parts[:14] == self.table.parts[:14], 'Protected partitions differ from backup')
         need(record.get('android_source'), 'The backup holds no original Android boot')
         for name in TRIPLET:

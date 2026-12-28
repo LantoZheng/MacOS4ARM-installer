@@ -38,6 +38,9 @@ import pathlib, runpy, sys
 files = {'/etc/erhai-installer.json': sys.argv[1], '/proc/cmdline': sys.argv[2]}
 read = pathlib.Path.read_text
 pathlib.Path.read_text = lambda self, *a, **k: read(pathlib.Path(files.get(str(self), self)), *a, **k)
+read_bytes = pathlib.Path.read_bytes
+meta_path = sys.argv[1]
+pathlib.Path.read_bytes = lambda self: read_bytes(pathlib.Path(meta_path).parent / 'retained' if str(self) == '/sys/firmware/initrd' else self)
 sys.argv = sys.argv[3:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
@@ -326,6 +329,53 @@ class SelfImage(unittest.TestCase):
         self.image.write_bytes(data)
         result = self.run_tool(self.dir / 'env', '--from', self.image)
         self.assertIn('erhai.dtb differs from the running environment', result.stderr)
+        self.assertFalse((self.dir / 'env').exists())
+
+    def retained(self):
+        meta = self.dir / 'meta.json'
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), cmdline='rdinit=/init retain_initrd')))
+        (self.dir / 'cmdline').write_text('androidboot.mode=normal retain_initrd ' + self.line)
+        (self.dir / 'retained').write_bytes(self.files['initramfs.img'])
+        self.image.write_bytes(HOOK['write_v2_boot'](gzip.compress(self.files['Image']), b'upstream ramdisk',
+                              self.files['erhai.dtb'], b'upstream=arguments', 0, (0, 0, 0, 0)))
+
+    def test_retained_environment_uses_only_upstream_kernel_and_dtb(self):
+        self.retained()
+        env = self.dir / 'env'
+        result = self.run_tool(env, '--from', self.image)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((env / 'initramfs.img').read_bytes(), self.files['initramfs.img'])
+        self.assertEqual((env / 'cmdline').read_text(), self.line.replace('rdinit=/init', 'rdinit=/init retain_initrd') + '\n')
+        self.assertEqual(self.run_tool(env).returncode, 0)
+
+    def test_retained_environment_refuses_missing_or_damaged_initrd(self):
+        self.retained()
+        for content in (None, b'damaged'):
+            with self.subTest(content=content):
+                retained = self.dir / 'retained'
+                retained.unlink(missing_ok=True)
+                if content is not None:
+                    retained.write_bytes(content)
+                result = self.run_tool(self.dir / 'env', '--from', self.image)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.dir / 'env').exists())
+
+    def test_retained_environment_still_checks_kernel_and_dtb(self):
+        self.retained()
+        for name in ('Image', 'erhai.dtb'):
+            with self.subTest(name=name):
+                parts = dict(self.files, **{name: b'wrong'})
+                self.image.write_bytes(HOOK['write_v2_boot'](gzip.compress(parts['Image']), b'upstream',
+                                      parts['erhai.dtb'], b'upstream=arguments', 0, (0, 0, 0, 0)))
+                result = self.run_tool(self.dir / 'env', '--from', self.image)
+                self.assertIn(name + ' differs', result.stderr)
+                self.assertFalse((self.dir / 'env').exists())
+
+    def test_retained_environment_requires_local_command_line(self):
+        self.retained()
+        (self.dir / 'cmdline').write_text(self.line)
+        result = self.run_tool(self.dir / 'env', '--from', self.image)
+        self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.dir / 'env').exists())
 
     def test_any_unpacks_another_release_and_checks_initrd_sha256(self):

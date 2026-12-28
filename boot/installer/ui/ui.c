@@ -32,7 +32,7 @@
 
 enum {
     S_HEADER, S_FOOTER, S_HERO, S_PROJECT_VERSION, S_START, S_OTHER_LANG, S_THIS_TABLET, S_MODEL,
-    S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
+    S_CHOOSE_MODEL, S_MODEL_NOTE, S_CHANGE_MODEL, S_LOCAL_PACKAGE, S_IMPORT, S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
     S_BATTERY, S_PLUGGED, S_UNFINISHED,
     S_MAINTAIN, S_INSTALLED, S_THIS_RELEASE, S_LAYOUT_TITLE, S_RESIZE,
     S_RESIZE_TITLE, S_RESIZE_NOTE, S_RANGE, S_REST, S_REGION, S_CONTINUE, S_BACK, S_WIFI_TITLE,
@@ -55,6 +55,11 @@ static const char *const STR[S_COUNT][2] = {
     [S_START] = { "开始", "Start" },
     [S_OTHER_LANG] = { "English", "中文" },
     [S_THIS_TABLET] = { "这台平板", "This tablet" },
+    [S_CHOOSE_MODEL] = { "选择平板型号", "Choose the tablet model" },
+    [S_MODEL_NOTE] = { "请查看平板机身上的型号标识，按实物标签选择。", "Choose the model printed on the tablet's physical label." },
+    [S_CHANGE_MODEL] = { "更改型号", "Change model" },
+    [S_LOCAL_PACKAGE] = { "从 macOS 的 /Users/Shared/MacOS4ARM.zip 导入本地更新包。", "Import the local package from /Users/Shared/MacOS4ARM.zip in macOS." },
+    [S_IMPORT] = { "导入本地更新", "Import local update" },
     [S_MODEL] = { "型号", "Model" },
     [S_PRODUCT] = { "一加平板 2 Pro", "OnePlus Pad 2 Pro" },
     [S_MEMORY] = { "内存与存储", "Memory and storage" },
@@ -140,10 +145,10 @@ static const char *const STR[S_COUNT][2] = {
     [S_REBOOT_ANDROID] = { "重启进入 Android", "Restart into Android" },
     [S_REBOOT_MENU] = { "重启", "Restart" },
     [S_REBOOT_IN] = { "%d 秒后自动重启", "Restarting in %d s" },
-    [S_CHECK_UPDATE] = { "检查新版本", "Check for update" },
-    [S_CHECKING] = { "正在检查新版本…", "Checking for a new version…" },
-    [S_UP_TO_DATE] = { "当前已是最新版本 (%s)", "Already on the latest version (%s)" },
-    [S_CHECK_ERR] = { "无法检查更新：%s", "Could not check for updates: %s" },
+    [S_CHECK_UPDATE] = { "导入本地更新", "Import local update" },
+    [S_CHECKING] = { "正在导入本地更新…", "Checking the local package…" },
+    [S_UP_TO_DATE] = { "没有更新的本地安装包 (%s)", "No newer local package (%s)" },
+    [S_CHECK_ERR] = { "无法导入本地更新：%s", "Could not import local update: %s" },
     [S_UNMARKED] = { "没能把 A 槽标记为“启动成功”。平板照常启动；以后如果停在 fastboot，在电脑上运行：\n"
                      "fastboot --set-active=a\nfastboot reboot",
                      "Slot A could not be marked as started successfully. The tablet starts as usual; if it later stops "
@@ -381,6 +386,31 @@ static void on_mode(lv_event_t *e)
     send_action("mode", "value", lv_event_get_user_data(e), NULL, NULL);
 }
 
+static void on_model(lv_event_t *e)
+{
+    send_action("model", "value", lv_event_get_user_data(e), NULL, NULL);
+}
+
+static void build_model(const cJSON *m)
+{
+    lv_obj_t *card = stack(root, LV_FLEX_FLOW_COLUMN, 40);
+    lv_obj_align(card, LV_ALIGN_CENTER, 0, 0);
+    text(card, T(S_CHOOSE_MODEL), F96, C_FG, 2200);
+    text(card, T(S_MODEL_NOTE), F52, C_MUTED, 2200);
+    const cJSON *it;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(m, "models")) {
+        if (!cJSON_IsString(it))
+            continue;
+        char label[32];
+        snprintf(label, sizeof label, "%s", it->valuestring);
+        for (char *p = label; *p; p++)
+            if (*p >= 'a' && *p <= 'z')
+                *p -= 'a' - 'A';
+        button(card, 1000, 150, label, 0, on_model, it->valuestring);
+    }
+    button(card, 360, 130, T(S_OTHER_LANG), 0, on_lang, NULL);
+}
+
 /* ---- welcome ---- */
 
 static const char *systems_text(const cJSON *arr, char *buf, size_t n)
@@ -511,8 +541,10 @@ static void build_welcome(const cJSON *m)
         lv_obj_t *row = stack(left, LV_FLEX_FLOW_ROW, 32);
         button(row, 360, 130, T(S_OTHER_LANG), 0, on_lang, NULL);
         if (finished)   /* an installation that stopped is carried on first */
-            button(row, 480, 130, T(S_CHECK_UPDATE), 0, on_action, "check_update");
+            button(row, 600, 130, T(S_CHECK_UPDATE), 0, on_action, "check_update");
         button(row, 360, 130, T(saved ? S_RESTART_NOW : S_REBOOT_MENU), 0, on_reboot, NULL);
+        if (finished)
+            text(left, T(S_LOCAL_PACKAGE), F44, C_MUTED, 1500);
         const cJSON *uc = cJSON_GetObjectItemCaseSensitive(m, "update_check");
         const char *st = jstr(uc, "state");
         if (st && !strcmp(st, "checking")) {
@@ -533,8 +565,8 @@ static void build_welcome(const cJSON *m)
     lv_obj_align(card, LV_ALIGN_RIGHT_MID, -M, 0);
     lv_obj_t *t = text(card, T(S_THIS_TABLET), F44, C_MUTED, 0);
     lv_obj_set_style_pad_bottom(t, 24, 0);
-    snprintf(a, sizeof a, "%s · %s", T(S_PRODUCT), jstr(dev, "model") ? jstr(dev, "model") : "");
-    device_row(card, T(S_MODEL), a, C_FG);
+    device_row(card, T(S_MODEL), jstr(dev, "model") ? jstr(dev, "model") : "", C_FG);
+    button(card, 440, 120, T(S_CHANGE_MODEL), 0, on_action, "change_model");
     hline(card, 1112);
     snprintf(a, sizeof a, "%d GB · %d GB", (int)jnum(dev, "ram_gb", 0), (int)jnum(dev, "disk_gb", 0));
     device_row(card, T(S_MEMORY), a, C_FG);
@@ -1266,6 +1298,7 @@ static void build_confirm(const cJSON *m)
     if (mode_is(m, "update-installer")) {
         snprintf(a, sizeof a, T(S_CONFIRM_INSTALLER), jstr(m, "target_version") ? jstr(m, "target_version") : "");
         text(card, a, F96, C_FG, 0);
+        text(card, T(S_LOCAL_PACKAGE), F44, C_MUTED, 1708);
     } else {
         text(card, T(mode_is(m, "restore-android") ? S_CONFIRM_RESTORE : S_CONFIRM_TITLE), F96, C_FG, 0);
     }
@@ -1355,11 +1388,12 @@ static void fill_steps(const cJSON *m)
     cJSON_ArrayForEach(s, cJSON_GetObjectItemCaseSensitive(m, "steps")) {
         const char *state = jstr(s, "state") ? jstr(s, "state") : "pending";
         lv_obj_t *row = box(pg_steps, 0, 0, 1132, 156, -1, -1, 0, 0);
-        if (!strcmp(state, "active") && jstr(s, "id") && !strcmp(jstr(s, "id"), "download"))
+        if (!mode_is(m, "update-installer") && !strcmp(state, "active") && jstr(s, "id") && !strcmp(jstr(s, "id"), "download"))
             lv_obj_remove_flag(pg_network, LV_OBJ_FLAG_HIDDEN);
         step_icon(row, state);
         int pending = strcmp(state, "done") && strcmp(state, "active");
-        lv_obj_t *l = text(row, name_of(STEP_NAMES, jstr(s, "id")), F52, pending ? C_MUTED : C_FG, 0);
+        lv_obj_t *l = text(row, mode_is(m, "update-installer") && jstr(s, "id") && !strcmp(jstr(s, "id"), "download") ?
+                               T(S_IMPORT) : name_of(STEP_NAMES, jstr(s, "id")), F52, pending ? C_MUTED : C_FG, 0);
         double total = jnum(s, "total_bytes", -1);
         if (!strcmp(state, "active") && total > 0) {
             char a[128], r[48] = "";
@@ -1536,7 +1570,9 @@ static void draw(const cJSON *m, int entering)
     hold_fill = NULL;
     ta = proxy_ta = kb = NULL;
     frame();
-    if (!strcmp(s, "welcome"))
+    if (!strcmp(s, "model"))
+        build_model(m);
+    else if (!strcmp(s, "welcome"))
         build_welcome(m);
     else if (!strcmp(s, "layouts"))
         build_layouts(m);

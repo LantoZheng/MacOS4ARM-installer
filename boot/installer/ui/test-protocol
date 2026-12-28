@@ -61,9 +61,9 @@ def main():
         {'tap': '默认系统'}, {'tap': '点选即保存'}, {'tap': 'macOS'}, {'tap': 'Ubuntu'}, {'tap': 'Android'},
         dict(welcome_installed, installed=dict(welcome_installed['installed'], boot=dict(boot, default='android', saved=True))),
         {'tap': '已保存'}, {'tap': '立即重启'},
-        welcome_installed, {'tap': '检查新版本'},
-        *(step for m, label in zip(checks, ('正在检查新版本…', '当前已是最新版本 (0.14.0)',
-                                            '无法检查更新：<urlopen error [Errno 101] Network unreachable>'))
+        welcome_installed, {'tap': '导入本地更新'},
+        *(step for m, label in zip(checks, ('正在导入本地更新…', '没有更新的本地安装包 (0.14.0)',
+                                            '无法导入本地更新：<urlopen error [Errno 101] Network unreachable>'))
           for step in (m, {'tap': label})),
         {'tap': '重装 macOS'},
         first['layouts'], {'tap': 'Android + Ubuntu + macOS'}, {'tap': 'English · US'}, {'tap': '继续'},
@@ -131,6 +131,31 @@ def main():
     ]
     if run.returncode or got != want:
         sys.exit(f'exit {run.returncode}\n{run.stderr}\ngot  {got}\nwant {want}')
+    for language, change, title, note, importing in (
+            ('zh', '更改型号', '选择平板型号', '请查看平板机身上的型号标识，按实物标签选择。', '导入本地更新'),
+            ('en', 'Change model', 'Choose the tablet model', "Choose the model printed on the tablet's physical label.",
+             'Import local update')):
+        model = first['model']
+        sequence = [model, {'tap': title}, {'tap': note}]
+        sequence += [{'tap': name.upper()} for name in model['models']]
+        sequence += [{'tap': 'English' if language == 'zh' else '中文'},
+                     {'tap': '中文' if language == 'zh' else 'English'}]
+        sequence += [welcome_installed, {'tap': change}, {'tap': importing}]
+        expected = [{'action': 'model', 'value': name} for name in model['models']]
+        expected += [{'action': 'lang', 'value': 'en' if language == 'zh' else 'zh'},
+                     {'action': 'lang', 'value': language},
+                     {'action': 'change_model'}, {'action': 'check_update'}]
+        check = subprocess.run([*command, '--lang', language],
+                               input=''.join(json.dumps(m, ensure_ascii=False) + '\n' for m in sequence),
+                               text=True, capture_output=True)
+        actions = [json.loads(line) for line in check.stdout.splitlines()]
+        if check.returncode or actions != expected:
+            sys.exit(f'{language} model/local import: exit {check.returncode}\n{check.stderr}\n{actions}')
+        subset = {'screen': 'model', 'models': ['opd2415']}
+        check = subprocess.run(command, input=json.dumps(subset) + '\n' + json.dumps({'tap': 'OPD2413'}) + '\n',
+                               text=True, capture_output=True)
+        if check.returncode != 3 or check.stdout:
+            sys.exit(f'model subset exposed an unavailable choice: {check.returncode} {check.stdout}')
     for label in ('重试', '关机', '重启'):   # nothing there may end what the computer does
         check = subprocess.run(command, input=f'{json.dumps(host_busy)}\n{json.dumps({"tap": label})}\n', text=True,
                                capture_output=True)

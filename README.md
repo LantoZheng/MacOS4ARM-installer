@@ -27,7 +27,7 @@
 - **OPPO Pad 4 Pro**（OPD2409）
 - **OnePlus Pad 3**（OPD2415）
 
-8 GB、12 GB 与 16 GB 内存，256 GB 与 512 GB 存储均可安装。三个型号使用同一个 `installer.img`，安装器自动识别，详见[安装文档](docs/INSTALL.md#平板)。
+8 GB、12 GB 与 16 GB 内存，256 GB 与 512 GB 存储均可安装。三个型号使用同一个 `installer.img`，首次启动时选择平板实际的 OPD 型号，欢迎屏可更改，详见[安装文档](docs/INSTALL.md#平板)。
 
 ## 亮点
 
@@ -151,7 +151,7 @@
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 均可，无需 Linux 主机；一根 USB-C 数据线
 - 可以上网的 Wi‑Fi：平板从 Apple 服务器下载约 13 GiB 系统文件
 - 充电器；电量低于 30% 且未接充电器时不能开始，完整要求见[准备](docs/INSTALL.md#准备)
-- 本仓库[最新 Release](https://github.com/yzddmr6/onepluspad-2pro-macos/releases/latest) 的附件 `installer.img`
+- 从此私有 1.0.0 源码构建的 `installer.img`，见[构建文档](docs/BUILD.md#本地安装环境与更新包)
 
 > 安装将**清除平板上的全部数据**（Android、Linux、macOS），请提前备份。[在平板上更新](docs/INSTALL.md#升级)保留 macOS 上的文件和设置。
 
@@ -164,7 +164,7 @@
    ```
 
    `DEVICE_SERIAL` 为 `fastboot devices` 显示的序列号。
-2. **选择布局与分区大小**：仅 macOS、Android + macOS、Ubuntu + macOS 或三系统共存；拖动滑块调整各系统的分区大小。
+2. **选择实际 OPD 型号，再选布局与分区大小**：仅 macOS、Android + macOS、Ubuntu + macOS 或三系统共存；拖动滑块调整各系统的分区大小。
 3. **设置账户与网络**：选择语言地区，设置管理员账户，连接 Wi‑Fi。
 4. **按住 2 秒开始**：平板自行下载、组装并写入系统；写入前自动把分区表与启动分区备份到 ESP。
 5. **进入 macOS**：安装完成后开机直接进入桌面；多系统布局先显示启动菜单。
@@ -198,7 +198,7 @@
 - [会清空数据吗，能装回 Android 吗](docs/FAQ.md#会清空数据吗能装回-android-吗)（会清空全部用户数据，可在“安装与更新”中选择“恢复 Android”）
 - [为什么不提供系统镜像下载](docs/FAQ.md#为什么不提供系统镜像下载)（Apple 的文件由平板在安装时自行下载并本机组装；组装结果含 Apple 文件与 GPL/APSL 链接限制，不可分发；Release 提供不含 Apple 文件的安装环境与预构建包）
 - [能用 App Store 和 iCloud 吗](docs/FAQ.md#能用-app-store-和-icloud-吗)（App Store 与基础 iCloud 服务均已支持；不支持依赖安全芯片的高级数据保护）
-- [如何升级到新版本](docs/INSTALL.md#升级)（在“安装与更新”中选择“检查新版本”，保留用户文件与设置，新版本更换 macOS 版本时也一样；从 0.16.0 或更早的版本升级还要用一次电脑）
+- [如何升级到新版本](docs/INSTALL.md#升级)（在 macOS 中将签名的 `MacOS4ARM.zip` 原样复制到 `/Users/Shared`，再到“安装与更新”选择“导入本地更新”；保留用户文件与设置）
 - [装坏了怎么救](docs/FAQ.md#装坏了怎么救)（原厂引导程序不变，随时可进 fastboot 重新启动安装环境，并有自动回退与续跑恢复）
 
 完整问答见 [FAQ](docs/FAQ.md)。遇到问题请提交 [Issue](../../issues)；参与开发请阅读 [CONTRIBUTING](CONTRIBUTING.md)；安全问题请见 [SECURITY](SECURITY.md)。
