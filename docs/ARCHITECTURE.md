@@ -182,7 +182,7 @@ GPU 有四条环。WindowServer 的任务走第一条，总在其他任务之前
 | 写 APFS 卷 | 本机加载 `apfs.ko`、挂 loop 设备（`apfs_vm.Local`） | 一次性的辅助虚拟机（`apfs_vm.Tools`） |
 | 系统盘 | 在 `macos` 分区上就地组装 | 组装成映像文件，打成 sparse 安装包 |
 
-两种后端走 `tools/installer/main.py` 的同一套检查、分区计划和写盘步骤，组装走 `tools/build` 和 `image/` 的同一套步骤（平板入口是 `tools/build-support/tablet.py`）。平板只装 Release 的预构建包，不做源码构建；预置额外文件和源码构建只在主机后端提供。
+两种后端走 `tools/installer/main.py` 的同一套检查、分区计划和写盘步骤，组装走 `tools/build` 和 `image/` 的同一套步骤（平板入口是 `tools/build-support/tablet.py`）。平板从上游 Release 获取并按本版清单核验预构建包，安装器更新会在内存中校验接口并重新应用本地定制；它不在平板上编译源码。预置额外文件和源码构建只在主机后端提供。
 
 ### 就地组装系统盘
 

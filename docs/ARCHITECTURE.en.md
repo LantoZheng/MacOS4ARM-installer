@@ -182,7 +182,7 @@ Building and installing are one flow code with two backends:
 | Writing APFS volumes | `apfs.ko` loaded locally on loop devices (`apfs_vm.Local`) | A disposable helper virtual machine (`apfs_vm.Tools`) |
 | System disk | Assembled in place on the `macos` partition | Assembled as an image file and packed into a sparse bundle |
 
-Both backends take the same checks, partition plan and write steps of `tools/installer/main.py`, and the same assembly steps of `tools/build` and `image/` (the tablet's entry is `tools/build-support/tablet.py`). The tablet installs the Release's prebuilt archives only and builds nothing from source; extra files in the system and source builds are offered by the host backend only.
+Both backends take the same checks, partition plan and write steps of `tools/installer/main.py`, and the same assembly steps of `tools/build` and `image/` (the tablet's entry is `tools/build-support/tablet.py`). The tablet fetches prebuilt archives from the upstream Release and checks them against that version's list. Installer updates verify source interfaces and reapply local changes in memory; the tablet does not build source. Extra files in the system and source builds are offered by the host backend only.
 
 ### Assembling the system disk in place
 

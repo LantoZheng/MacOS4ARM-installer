@@ -148,7 +148,7 @@ If the welcome screen does not offer the stopped operation (it stopped right aft
 
 The environment `fastboot boot installer.img` starts offers the same options.
 
-The "Import local update" button below them reads a newer signed local installer package, see [Upgrade](#upgrade). It is not shown while the last installation is unfinished: finish that one first with the first option.
+"Check online" fetches a newer upstream stable installer and reapplies local changes in memory before enabling it. "Import local update" reads a signed package for offline use. See [Upgrade](#upgrade). Both appear after an installation has finished.
 
 ## Upgrade
 
@@ -158,20 +158,19 @@ The files and settings on macOS stay. How to update depends on the version the t
 
 | Case | What to do |
 | --- | --- |
-| From 0.16.0 or earlier | A computer once more: run `fastboot boot` on the new version's `installer.img`, choose "Update to N", join Wi‑Fi and hold to start |
-| Already running this custom installer | Copy a newer local package in macOS, then follow the steps below |
-| The new version changes the macOS version | The same, but it downloads about 13 GiB and needs free space, see [Changing the macOS version](#changing-the-macos-version) |
+| Already running this custom installer | Choose "Check online" for a compatible upstream stable release, or import a signed local package from macOS |
+| No "Install and update" menu entry | Use `fastboot boot` from a computer once, then update on the tablet |
+| The new version changes the macOS version | Use either path above; updating macOS needs about 13 GiB of downloads. See [Changing the macOS version](#changing-the-macos-version) |
 
 A tablet not yet running this custom installer, or whose boot menu has no "Install and update", needs the computer once to boot the locally built image.
 
-On the tablet:
+Online update:
 
-1. Build a newer custom installer and signed `MacOS4ARM.zip` as described in [Building](BUILD.en.md#local-installer-and-update-package). Copy the ZIP unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS; do not extract or recompress it.
-2. Restart into "Install and update" and tap "Import local update". On the macOS-only layout, hold a volume key while powering on to open the menu, or run `sudo boot-switch next menu` in macOS. Import reads and verifies the package without writing to disk. Only a version newer than the running installer is accepted.
-3. Confirm "Update installer to N" and hold to start. This replaces only the installation environment on the ESP. The operating systems and `boot_a` stay unchanged; if there is insufficient ESP space, it writes nothing.
-4. Tap "Restart", choose "Install and update" again, then choose "Update to N" and hold to start to update the operating system. This stage still needs internet access for the pinned prebuilt archives and Apple files.
+1. Restart into "Install and update", tap "Check online" and join Wi‑Fi when prompted.
+2. For a newer compatible stable release, confirm "Update installer to N". The tablet downloads the current and target installer images and their original checksum lists, verifies both, then reapplies local changes in memory. An incompatible source interface or boot contract stops the update and keeps the current environment.
+3. After the environment update, restart into "Install and update" and choose "Update to N". The new release's prebuilt archives and Apple files still use their original checks. A change of macOS version downloads about 13 GiB of system files and requires additional free space. See [Changing the macOS version](#changing-the-macos-version).
 
-Every installer update requires a new local source build and a package signed for this installer. This flow cannot replace it with an upstream installer. Compressed or encrypted ZIP members and unsupported macOS Data layouts are rejected; use a locally built image through fastboot for recovery.
+Offline update: copy the signed `MacOS4ARM.zip` unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS. Do not extract or recompress it. Choose "Import local update", confirm "Update installer to N", restart and choose "Update to N" to upgrade the operating system. Compressed or encrypted ZIP members, unsupported macOS Data layouts and packages no newer than the running installer are rejected. When an upstream release exceeds the compatibility boundary, adapt and build locally, then import a signed package.
 
 With the same macOS version, "Update to N" downloads only the one Apple file the kernel collection needs and this version's prebuilt archives, about 45 MiB together, and builds the new boot payload in memory:
 

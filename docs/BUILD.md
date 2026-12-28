@@ -285,7 +285,7 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 ### 本地安装环境与更新包
 
-此私有 1.0.0 版本首次启动及每次修改安装环境后，都需要从本地源码构建。保留上游预构建归档及原始 `PREBUILT-SHA256SUMS`；只有内嵌清单去掉 `installer.img`，因为定制镜像与上游不同：
+首次启动仍需从本地源码构建定制安装器。以后可在平板检查新版上游正式发布，用对应版本的原始安装器和校验清单验证，再把本地适配应用到新版环境。源码接口或启动约定不兼容时会拒绝并保留当前环境。macOS 升级使用该正式版自己的 pins 和预构建校验清单。
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -293,9 +293,9 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
   --prebuilt-sums /path/to/archive-sums
 ```
 
-首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。正在运行的定制环境会保留用于安装到 ESP，不会被上游安装器替换。预构建归档仍按发布锁定版本和清单下载核对，系统安装仍需联网。电脑安装路线不变。
+首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。确认的型号会与磁盘 GUID 一起保存在 ESP。在线更新只有通过兼容性检查后才会写入并读回新的定制环境，再切换启动菜单。系统安装仍需联网下载上游锁定的预构建包。
 
-以后本地更新时，构建更新版本的源码，用原始发布校验清单（含上游 `installer.img` 条目）打包：
+若上游改动不兼容，可在本地适配后重新构建，再用原始发布校验清单（含上游 `installer.img` 条目）制作签名的离线升级包：
 
 ```sh
 python3 tools/installer-package --image /path/to/ram-installer/installer.img \

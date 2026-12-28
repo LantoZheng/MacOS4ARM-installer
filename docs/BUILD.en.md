@@ -285,7 +285,7 @@ Without `--prebuilt-sums` the environment carries no such list; the computer rou
 
 ### Local installer and update package
 
-This private 1.0.0 variant needs its own source-built installer on first boot and after each installer change. Keep the upstream prebuilt archives and their original `PREBUILT-SHA256SUMS`; only the embedded list excludes `installer.img`, because the custom image differs from upstream:
+The custom installer still needs a local source build for first boot. Later it can check for a newer upstream stable release on the tablet, verify the original installer and checksum list for that version, and apply local adaptation to the new environment. Incompatible source interfaces or boot contracts are rejected and the current environment stays in place. A macOS upgrade uses that release's pins and prebuilt checksums.
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -293,9 +293,9 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
   --prebuilt-sums /path/to/archive-sums
 ```
 
-Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The running custom environment is retained for installation on the ESP; an upstream installer does not replace it. Prebuilt archive downloads still use the release pins and checksums, and system installation still needs internet access. The host install route is unchanged.
+Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The confirmed model is saved on the ESP with the disk GUID. Online updates write and read back a new adapted environment before switching the boot menu. System installation still needs internet access for the upstream release's pinned prebuilt archives.
 
-For later local updates, build the newer checkout and package its image with the original release checksum list, including the upstream `installer.img` entry:
+If an upstream change is incompatible, adapt and build locally, then use the original release checksum list, including the upstream `installer.img` entry, for a signed offline fallback:
 
 ```sh
 python3 tools/installer-package --image /path/to/ram-installer/installer.img \

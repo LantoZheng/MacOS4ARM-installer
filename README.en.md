@@ -151,7 +151,7 @@ The computer runs one command, and everything else happens on the tablet's touch
 - A computer with Google's [Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (`fastboot`), running Windows, macOS or Linux, with no Linux host required; a USB-C data cable
 - Wi‑Fi with internet access: the tablet downloads about 13 GiB of system files from Apple
 - A charger; installation does not start below 30% battery without one. Full requirements in [Preparation](docs/INSTALL.en.md#preparation)
-- A locally built `installer.img` from this private 1.0.0 checkout; see [Building](docs/BUILD.en.md#local-installer-and-update-package)
+- A locally built `installer.img` for first boot; later compatible upstream stable releases can be adapted on the tablet. See [Building](docs/BUILD.en.md#local-installer-and-update-package)
 
 > Installing **erases all data on the tablet** (Android, Linux and macOS). Back it up first. [Updating on the tablet](docs/INSTALL.en.md#upgrade) keeps the files and settings on macOS.
 
@@ -200,7 +200,7 @@ Demos and development updates are on Xiaohongshu (RED) as [yzddmr6](https://xhsl
 - [Will it erase my data, and can I go back to Android](docs/FAQ.en.md#will-it-erase-my-data-and-can-i-go-back-to-android) (erases all user data; "Restore Android" in "Install and update" goes back to stock Android)
 - [Why is there no system image to download](docs/FAQ.en.md#why-is-there-no-system-image-to-download) (the tablet downloads Apple's files itself during installation and assembles them on the device; the result contains Apple files and GPL/APSL-linked code and cannot be distributed; the Release provides the installation environment and prebuilt archives without Apple files)
 - [Can I use the App Store and iCloud](docs/FAQ.en.md#can-i-use-the-app-store-and-icloud) (App Store and core iCloud services work; Advanced Data Protection requiring Apple's security chip is unsupported)
-- [How to upgrade](docs/INSTALL.en.md#upgrade) (copy the signed `MacOS4ARM.zip` unchanged to `/Users/Shared` in macOS, then choose "Import local update" in "Install and update"; user files and settings stay)
+- [How to upgrade](docs/INSTALL.en.md#upgrade) (adapt compatible upstream stable releases on the tablet, or import a signed local package from macOS; user files and settings stay)
 - [How do I rescue a broken installation](docs/FAQ.en.md#how-do-i-rescue-a-broken-installation) (stock bootloader stays intact, so fastboot can always start the installer again, with automatic fallback and resume support)
 
 More answers are in the [FAQ](docs/FAQ.en.md). To report a problem, open an [issue](../../issues); to contribute, read [CONTRIBUTING](CONTRIBUTING.en.md); for security issues, see [SECURITY](SECURITY.en.md).
