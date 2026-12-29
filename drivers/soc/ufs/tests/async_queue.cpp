@@ -20,6 +20,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -659,6 +660,7 @@ struct FakeQosPort {
   unsigned lockCalls = 0;
   unsigned armCalls = 0;
   unsigned cancelCalls = 0;
+  std::function<void ()> beforeLock;
   uint64_t lastDelayUs = 0;
 
   uint64_t now () const { return nowUs; }
@@ -689,7 +691,13 @@ struct FakeQosPort {
     assert (!locked);
     ++cancelCalls;
   }
-  void lock () { assert (!locked); locked = true; ++lockCalls; }
+  void lock ()
+  {
+    if (auto run = std::exchange (beforeLock, nullptr)) run ();
+    assert (!locked);
+    locked = true;
+    ++lockCalls;
+  }
   void unlock () { assert (locked); locked = false; }
 };
 
@@ -836,16 +844,22 @@ static void testDeliveryThreadsMissNoWake ()
   for (auto &t : threads) t.join ();
 }
 
+static void beginCommand (FakeQosPort &port, Sm8750CpuQos &q, bool expectHold)
+{
+  const bool held = sm8750CpuQosBegin (port, q);
+  assert (!port.locked && held == expectHold);
+}
+
 static void testCpuQosLifecycle ()
 {
   FakeQosPort port;
   Sm8750CpuQos q;
 
   // First command acquires latency hold; second concurrent command takes lockless fast path.
-  sm8750CpuQosBegin (port, q);
+  beginCommand (port, q, true);
   assert (port.holdCalls == 1 && port.lastLimit == kSm8750CpuQosLimitUs && port.activeHandle >= 0);
   const unsigned locksAfterFirst = port.lockCalls;
-  sm8750CpuQosBegin (port, q);
+  beginCommand (port, q, true);
   assert (port.holdCalls == 1 && port.lockCalls == locksAfterFirst);
 
   // First command completes while second is still in flight -> no linger timer armed yet.
@@ -860,7 +874,7 @@ static void testCpuQosLifecycle ()
 
   // New command runs within linger window -> fast path, no re-hold; early timer firing re-arms remaining window.
   port.nowUs += 4000;
-  sm8750CpuQosBegin (port, q);
+  beginCommand (port, q, true);
   port.nowUs += 100;
   sm8750CpuQosEnd (port, q);
   assert (port.holdCalls == 1 && port.armCalls == 1);
@@ -876,23 +890,38 @@ static void testCpuQosLifecycle ()
 
   // Re-acquires on next burst, then quiesce immediately releases and suppresses holds during sleep.
   port.nowUs += 50000;
-  sm8750CpuQosBegin (port, q);
+  beginCommand (port, q, true);
   assert (port.holdCalls == 2 && port.activeHandle >= 0);
   sm8750CpuQosEnd (port, q);
   sm8750CpuQosQuiesce (port, q);
   assert (port.releaseCalls == 2 && port.activeHandle < 0 && port.cancelCalls == 1);
 
-  sm8750CpuQosBegin (port, q);
+  beginCommand (port, q, false);
   assert (port.holdCalls == 2 && port.activeHandle < 0); // suppressed while quiesced
   sm8750CpuQosEnd (port, q);
 
   // Resume re-enables holds.
   sm8750CpuQosResume (port, q);
-  sm8750CpuQosBegin (port, q);
+  beginCommand (port, q, true);
   assert (port.holdCalls == 3 && port.activeHandle >= 0);
   sm8750CpuQosEnd (port, q);
   sm8750CpuQosQuiesce (port, q);
   assert (port.activeHandle < 0);
+}
+
+static void testCpuQosSecondSubmitter ()
+{
+  FakeQosPort port;
+  Sm8750CpuQos q;
+  port.beforeLock = [&] { beginCommand (port, q, true); };
+  beginCommand (port, q, true);
+  assert (!port.locked && q.inflight == 2 && port.holdCalls == 1);
+
+  FakeQosPort unavailable;
+  unavailable.nextHandle = -1;
+  Sm8750CpuQos failed;
+  beginCommand (unavailable, failed, false);
+  assert (!unavailable.locked && unavailable.holdCalls == 1);
 }
 
 // The virtual machine driver does not drain before a sleep: the last end may overlap quiesce or resume.
@@ -1033,6 +1062,7 @@ int main ()
     assert (!liveRec.called);
   }
   testCpuQosLifecycle ();
+  testCpuQosSecondSubmitter ();
   std::printf ("ufs-async-queue: all tests passed\n");
   return 0;
 }

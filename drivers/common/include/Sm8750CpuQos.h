@@ -60,15 +60,18 @@ static inline void sm8750CpuQosGiveLocked (Port &port, Sm8750CpuQos &q)
   if (t > q.since) q.heldTicks += t - q.since;
 }
 
-// Command entered flight (thread context). Fast path: one atomic add + one atomic load.
+// Return whether this command has a latency hold, including one acquired by another caller while we waited.
 template <class Port>
-static inline void sm8750CpuQosBegin (Port &port, Sm8750CpuQos &q)
+static inline bool sm8750CpuQosBegin (Port &port, Sm8750CpuQos &q)
 {
   __atomic_add_fetch (&q.inflight, 1U, __ATOMIC_SEQ_CST);
-  if (__atomic_load_n (&q.handle, __ATOMIC_SEQ_CST) >= 0 || !__atomic_load_n (&q.limitUs, __ATOMIC_RELAXED)) return;
+  if (__atomic_load_n (&q.handle, __ATOMIC_SEQ_CST) >= 0) return true;
+  if (!__atomic_load_n (&q.limitUs, __ATOMIC_RELAXED)) return false;
   port.lock ();
   if (__atomic_load_n (&q.inflight, __ATOMIC_SEQ_CST) > 0) sm8750CpuQosTakeLocked (port, q);
+  const bool held = __atomic_load_n (&q.handle, __ATOMIC_SEQ_CST) >= 0;
   port.unlock ();
+  return held;
 }
 
 // Command left flight (thread context). Last one arms the one-shot linger timer.
