@@ -159,14 +159,15 @@ class Progress:
 
 class Server(tablet.Events):
     def __init__(self, send, installer=tablet.TabletInstaller, net='erhai-net', release=None, reboot=None,
-                 installer_options=None, mark=None, latest_release=None):
+                 installer_options=None, mark=None, latest_release=None, local_release=None):
         self.send_line = send
         self.make = installer
-        self.options = installer_options or {}
+        self.options = dict(installer_options or {})
         self.net = net
         self.release = release or {}
         self.reboot_command = reboot or (lambda action: subprocess.run(['sh', '-c', f'sync; {action} -f']))
         self.latest_release = latest_release or tablet.latest_release
+        self.local_release = local_release or (lambda: self.probe.local_release())
         self.log = Log()
         self.lock = threading.Lock()
         self.turn = threading.Lock()   # one action, or one release check's result, at a time
@@ -231,14 +232,24 @@ class Server(tablet.Events):
         with contextlib.redirect_stdout(self.log):
             try:
                 self.probe = self.make('install', **self.options)
-                self.probe.connect()
+                self.probe.inspect_local()
                 self.esp = self.probe.read_esp()
                 self.esp_ready = bool(self.esp)
                 self.stopped = self.esp.get('state') or {}
                 self.region = self.stopped.get('region', self.region)
-                self.send(self.welcome())
+                name = self.esp.get('model')
+                if name:
+                    self.select_model(name)
+                else:
+                    self.send(dict(screen='model', models=self.probe.models))
             except Exception as error:
                 self.fail('check', error)
+
+    def select_model(self, name):
+        self.probe.select_model(name)
+        self.options['model'] = name
+        self.history.clear()
+        self.send(self.welcome())
 
     def welcome(self, saved=False):
         probe = self.probe
@@ -274,14 +285,15 @@ class Server(tablet.Events):
 
     def check_for_update(self):
         self.show_check('checking')
-        self.checking = threading.Thread(target=self.find_release, daemon=True)
+        source = self.local_release if self.mode == 'check-local' else self.latest_release
+        self.checking = threading.Thread(target=self.find_release, args=(source,), daemon=True)
         self.checking.start()
 
-    def find_release(self):
-        """The release check, in a thread of its own: the buttons work while the network takes its time."""
+    def find_release(self, source):
+        """Check the chosen source while the welcome screen remains responsive."""
         latest = failure = None
         try:
-            latest = self.latest_release()
+            latest = source()
         except Exception as error:
             self.report(f'Release check failed: {error}')
             failure = ' '.join(str(error).split())[:300] or type(error).__name__
@@ -336,8 +348,11 @@ class Server(tablet.Events):
                     region=self.region, regions=list(tablet.REGIONS))
 
     def download_bytes(self):
+        if self.mode == 'check-local' or (self.mode == 'update-installer' and
+                                          self.target_release and 'image' in self.target_release):
+            return 0
         if self.mode in ('check-update', 'update-installer'):
-            return INSTALLER_DOWNLOAD_BYTES
+            return 2 * INSTALLER_DOWNLOAD_BYTES
         if self.mode == 'update' and not self.change:
             return self.probe.assembly()['update_bytes']() + (0 if self.esp.get('environment') else INSTALLER_DOWNLOAD_BYTES)
         return NOMINAL_BYTES['download']
@@ -486,6 +501,9 @@ class Server(tablet.Events):
         installer = getattr(self, 'installer', None)
         if installer is None or not installer.has_esp():
             return None
+        # A rejected installer must leave even the ESP log and FAT untouched.
+        if self.mode == 'update-installer' and not getattr(installer, 'environment', None):
+            return None
         state = getattr(installer, 'state', None) or {}
         if not (state.get('esp') or self.esp_ready):
             return None
@@ -574,7 +592,16 @@ class Server(tablet.Events):
         if self.yield_to_host():
             return
         self.checking = None   # any other action leaves the welcome screen, or asks anew
-        if kind == 'default_system' and screen == 'welcome':
+        if screen == 'model':
+            if kind == 'model':
+                with contextlib.redirect_stdout(self.log):
+                    self.select_model(action.get('value'))
+            elif kind == 'retry':
+                self.resend()
+            return
+        if kind == 'change_model' and screen == 'welcome':
+            self.send(dict(screen='model', models=self.probe.models))
+        elif kind == 'default_system' and screen == 'welcome':
             boot = (self.current()['installed'] or {}).get('boot')
             target = action.get('value')
             if boot and target in boot['systems'] and target != boot['default']:
@@ -585,14 +612,15 @@ class Server(tablet.Events):
                 if self.esp.get('default') != target:
                     raise RuntimeError('Could not verify the default system on the ESP')
                 self.send(self.welcome(saved=True))
-        elif kind == 'check_update':
-            self.mode = 'check-update'
+        elif kind in ('check_update', 'online_update') and screen == 'welcome' and \
+                (self.current().get('installed') or {}).get('finished'):
+            self.mode = 'check-local' if kind == 'check_update' else 'check-update'
             self.change = self.target_release = None
-            if self.online():
+            if self.mode == 'check-local' or self.online():
                 self.check_for_update()
             else:
                 self.send(self.wifi(networks=self.scan()))
-        elif kind == 'mode':
+        elif kind == 'mode' and action.get('value') != 'update-installer':
             self.mode = action['value']
             self.change = self.target_release = None
             self.account = {}
@@ -658,7 +686,8 @@ class Server(tablet.Events):
         self.resend()
 
     def needs_network(self):
-        return self.mode != 'restore-android'
+        return self.mode != 'restore-android' and not (self.mode == 'update-installer' and
+                                                     self.target_release and 'image' in self.target_release)
 
 
 def main():

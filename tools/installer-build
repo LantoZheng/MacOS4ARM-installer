@@ -78,10 +78,13 @@ PROBES = {
 PYTHON_CHECK = '''
 import runpy, sys
 sys.path.insert(0, '/opt/erhai/src/tools/installer')
-import setup_server, tablet
+import setup_server, tablet, online_update
 runpy.run_path('/opt/erhai/src/tools/build-support/tablet.py')['preflight']()
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 AESGCM(bytes(32)).encrypt(bytes(12), b'', b'')
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+key = Ed25519PrivateKey.generate()
+key.public_key().verify(key.sign(b'installer'), b'installer')
 '''
 
 
@@ -458,8 +461,11 @@ def native(work):
     # Deterministic gzip: ABL inflates a gzip kernel, and the 66 MB Image would leave no room in boot_a.
     kernel_gz = gzip.compress(kernel, 9, mtime=0)
     version = (REPO / 'VERSION').read_text().strip()
+    command = ('rdinit=/init erhai.installer=1 console=tty0 panic=10 softlockup_panic=1 cpuidle.off=1 '
+               'deferred_probe_timeout=-1 retain_initrd')
     (root / 'etc/erhai-installer.json').write_text(json.dumps(dict(
         version=version, url=f'{options["release_base"]}/v{version}/installer.img',
+        cmdline=command,
         kernel_sha256=hashlib.sha256(kernel).hexdigest(), dtb_sha256=hashlib.sha256(dtb).hexdigest(),
         kernel_release=(work / 'modules/release').read_text().strip()), indent=2) + '\n')
     runnable(root)
@@ -471,8 +477,7 @@ def native(work):
     (work / 'initramfs.list').write_text('\n'.join(str(p.relative_to(root)) for p in sorted(root.rglob('*'))) + '\n')
     initramfs_sha = hashlib.sha256(initramfs).hexdigest()
     # Deep idle stays off in this session so the hypervisor does not freeze the watchdog while the guest idles.
-    cmdline = ('rdinit=/init erhai.installer=1 console=tty0 panic=10 softlockup_panic=1 cpuidle.off=1 '
-               f'deferred_probe_timeout=-1 erhai.initrd_sha256={initramfs_sha}').encode()
+    cmdline = f'{command} erhai.initrd_sha256={initramfs_sha}'.encode()
     payload = hook['write_v2_boot'](kernel_gz, initramfs, dtb, cmdline, options['version'], options['addresses'])
     sealed = work / 'installer.img'
     hook['seal_boot_image'](payload, options['boot_bytes'], None, REPO / 'tools/build-support/avbtool.py', sealed)

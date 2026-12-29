@@ -300,7 +300,7 @@ class FakeSerial:
         self.files['/run/esp/' + sensors.PACK] = b'installed pack'
         self.files['/run/esp/' + identity.FILE] = INSTALLED_IDENTITY
         self.files['/sys/firmware/fdt'] = FDT_12
-        self.files[main.isc_volumes.TOOL] = b''
+        self.files[main.isc_volumes.TOOL] = Path(main.isc_volumes.__file__).read_bytes()
         self.sensors_fail = False
         self.android_archive_fail = False
         self.sdam = bytearray(8)
@@ -352,6 +352,8 @@ class FakeSerial:
         if command == 'installer-device check-default-boot':
             b64 = base64.b64encode(self.guard).decode('ascii') if self.guard is not None else 'bad!'
             return f'GUARD_B64={b64}\nCONSOLE\n{self.pstore_console}'
+        if command == f"if grep -q -e '--model' {main.isc_volumes.TOOL}; then echo present; fi":
+            return 'present' if b'--model' in self.files[main.isc_volumes.TOOL] else ''
         test = re.fullmatch(r'if \[ -f (\S+) \]; then echo present; fi', command)
         if test:
             return 'present' if test[1] in self.files else ''
@@ -842,7 +844,7 @@ class Acceptance(unittest.TestCase):
             (LOG_DIR / (self.id().split('.')[-1] + '.log')).write_text(self.log.getvalue())
 
     def writes(self, app):
-        return [c for c in app.channel.commands if ('--setrw' in c or c == COMPLETE_ISC or '--delete=' in c or
+        return [c for c in app.channel.commands if ('--setrw' in c or c.startswith(COMPLETE_ISC) or '--delete=' in c or
                 'mount -t vfat -w' in c)] + [
                 c for c in app.fb.commands if 'flash' in c or 'erase' in c]
 
@@ -2829,6 +2831,15 @@ class Acceptance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not installed'):
             device(stock_table())
 
+    def test_isc_uses_the_validated_tablet_at_another_models_stock_endpoint(self):
+        table = distinct(plan(model_stock_table(MODEL_SUPER_LAST['opd2415']), 'macos', 0))
+        shell = types.SimpleNamespace(run=lambda command, quiet: captured(table))
+        target = CFG['disk'] + str(table.part(MACOS_NAME).number)
+        self.assertEqual(main.isc_volumes.macos_device(shell, 'opd2413'), target)
+        table.parts[13] = replace(table.parts[13], first=1)
+        with self.assertRaisesRegex(ValueError, 'Protected partition'):
+            main.isc_volumes.macos_device(shell, 'opd2413')
+
     def test_update_commits_the_system_only_when_it_reads_back(self):
         FakeSystem.changed = True
         FakeSystem.readback = '0' * 64
@@ -2923,6 +2934,40 @@ class Acceptance(unittest.TestCase):
         self.assertFalse(self.writes(bad))
 
 
+    def test_resized_super_host_install_and_update(self):
+        # OPD2413 sgdisk capture: 6.5 GiB super, vbmeta_system types exchanged.
+        table = model_stock_table(2073323, (6,))
+        app = self.app(table=table)
+        with patch.object(main, 'Fastboot', return_value=app.fb), patch.object(main, 'Serial', return_value=app.channel), \
+                patch.object(main, 'preflight'), contextlib.redirect_stdout(self.log):
+            main.cli(['install', '--serial', SERIAL, '--model', 'opd2413', '--bundle', str(app.bundle)])
+        self.assertFalse(self.writes(app))
+        installed = distinct(plan(table, 'macos', 0, model='opd2413'))
+        app = self.app(action='update', apply=True, table=installed)
+        app.args.model = 'opd2413'
+        self.run_app(app)
+        self.assertIn(COMPLETE_ISC + ' --model opd2413', app.channel.commands)
+        self.assertEqual(app.channel.table, installed)
+        self.assertFalse([c for c in app.fb.commands if 'erase' in c or 'flash' in c])
+        app.state = {}
+        self.assertIn('--model opd2413', app.resume_command())
+        shell = types.SimpleNamespace(run=lambda command, quiet: captured(installed))
+        self.assertEqual(main.isc_volumes.macos_device(shell, 'opd2413'), CFG['disk'] + str(installed.part(MACOS_NAME).number))
+
+    def test_resized_super_refuses_wrong_bundle_or_old_ram_helper_before_writes(self):
+        table = model_stock_table(2073323)
+        app = self.app(table=table, apply=True)
+        app.args.model = 'opd2415'
+        with self.assertRaisesRegex(ValueError, 'This bundle is for'):
+            self.run_app(app)
+        self.assertFalse(self.writes(app))
+        app = self.app(action='update', apply=True, table=distinct(plan(table, 'macos', 0, model='opd2413')))
+        app.args.model = 'opd2413'
+        app.channel.files[main.isc_volumes.TOOL] = b'old helper'
+        with self.assertRaisesRegex(ValueError, 'installer.img'):
+            self.run_app(app)
+        self.assertFalse(self.writes(app))
+
     def test_model_from_gpt_checked_against_project_id_and_bundle(self):
         for model, pid in (('opd2413', '24926'), ('opd2413', '24976'),
                            ('opd2409', '24924'), ('opd2409', '24926'), ('opd2409', '24976'),
@@ -2955,6 +3000,35 @@ class Acceptance(unittest.TestCase):
 
 
 class Models(unittest.TestCase):
+    def test_enlarged_super_keeps_bundle_capacity_and_userdata_minimum(self):
+        model = 'opd2415'
+        table = model_stock_table(MODEL_SUPER_LAST[model] + GIB // SECTOR)
+        with self.assertRaisesRegex(ValueError, 'increase --android-gib'):
+            plan(table, 'android-macos', 0, model=model)
+        new = plan(table, 'android-macos', 0, model=model, android_gib=32)
+        self.assertEqual(new.parts[:14], table.parts[:14])
+        self.assertEqual(new.part('userdata').size, 31 * GIB)
+        self.assertEqual(new.part(MACOS_NAME).size, macos_bytes('android-macos', model=model, android_gib=32))
+
+    def test_resized_super_needs_a_model_and_preserves_the_prefix(self):
+        for model, end in MODEL_SUPER_LAST.items():
+            table = model_stock_table(end - 12345)
+            with self.assertRaisesRegex(ValueError, '--model'):
+                validate(table)
+            new = plan(table, 'android-macos', 0, model=model)
+            self.assertEqual(new.parts[:14], table.parts[:14])
+            self.assertEqual(new.part('userdata').first, end - 12345 + 1)
+            self.assertEqual(new.part(MACOS_NAME).size, macos_bytes('android-macos', model=model))
+            self.assertNotIn('--delete=14', commands(table, new))
+            part = table.part('super')
+            for change in (dict(first=part.first + 1), dict(kind=GUID), dict(name='other'),
+                           dict(last=part.last - 1), dict(last=part.last + 1)):
+                bad = replace(table, parts=table.parts[:13] + [replace(part, **change), table.parts[14]])
+                with self.subTest(model=model, change=change), self.assertRaises(ValueError):
+                    validate(bad, model=model)
+        with self.assertRaisesRegex(ValueError, 'opd2415'):
+            validate(model_stock_table(MODEL_SUPER_LAST['opd2415']), model='opd2413')
+
     def test_gpt_geometry_names_the_model(self):
         for model, super_last in MODEL_SUPER_LAST.items():
             with self.subTest(model=model):

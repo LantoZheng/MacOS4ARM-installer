@@ -16,7 +16,7 @@ Developers who want to build a bundle on a computer and install from there, see 
 
 | Item | Requirement |
 | --- | --- |
-| Model | OnePlus Pad 2 Pro (OPD2413), OPPO Pad 4 Pro (OPD2409) or OnePlus Pad 3 (OPD2415). An OPD2413 flashed with the global OxygenOS, whose project ID becomes 24976, also works. All three models use the same `installer.img`; the installer recognises the model from the partition table, and there is nothing to choose |
+| Model | OnePlus Pad 2 Pro (OPD2413), OPPO Pad 4 Pro (OPD2409) or OnePlus Pad 3 (OPD2415). An OPD2413 flashed with the global OxygenOS, whose project ID becomes 24976, also works. All three models use the same `installer.img`; choose the physical OPD model on first start, regardless of Android firmware or the size of `super` |
 | Memory and storage | 8 GB, 12 GB or 16 GB of RAM, 256 GB or 512 GB of storage |
 | Bootloader | Unlocked |
 | Active slot | A: `fastboot getvar current-slot` shows `a` |
@@ -34,7 +34,7 @@ If slot B is active before installation (common on a tablet that has taken a sys
 | Computer | Windows, macOS or Linux; it only runs `fastboot boot` once |
 | Programs | `fastboot` from Google's [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) |
 | Connection | A USB-C data cable |
-| Network | A Wi‑Fi network with internet access (open, WPA2 or WPA3 Personal). The tablet downloads this release's prebuilt archives and `installer.img` from GitHub (`github.com`, `objects.githubusercontent.com`), about 110 MiB, and from Apple the system files (`updates.cdn-apple.com`) and their decryption keys (`wkms-public.apple.com`), about 13 GiB. The Wi‑Fi screen states how much this installation downloads. For networks that cannot reach GitHub, see [The tablet cannot reach GitHub or downloads slowly](FAQ.en.md#what-if-the-tablet-cannot-reach-github-or-downloads-slowly) |
+| Network | A Wi‑Fi network with internet access (open, WPA2 or WPA3 Personal). The tablet downloads this release's prebuilt archives and, on first installation, the matching upstream `installer.img` for its kernel and device tree only (about 110 MiB together) from GitHub (`github.com`, `objects.githubusercontent.com`), and from Apple the system files (`updates.cdn-apple.com`) and their decryption keys (`wkms-public.apple.com`), about 13 GiB. The Wi‑Fi screen states how much this installation downloads. For networks that cannot reach GitHub, see [The tablet cannot reach GitHub or downloads slowly](FAQ.en.md#what-if-the-tablet-cannot-reach-github-or-downloads-slowly) |
 | Charger | Connected throughout the installation |
 
 ### Entering fastboot
@@ -63,7 +63,7 @@ fastboot -s SERIAL getvar unlocked 2>&1
 
 ### Starting the installer
 
-Download the asset `installer.img` of this repository's [latest Release](https://github.com/yzddmr6/onepluspad-2pro-macos/releases/latest). With the tablet in fastboot and connected, run:
+Build the custom `installer.img` from this private 1.0.0 checkout; see [Local installer and update package](BUILD.en.md#local-installer-and-update-package). With the tablet in fastboot and connected, run:
 
 ```sh
 fastboot -s SERIAL boot installer.img
@@ -76,6 +76,8 @@ This only starts the installation environment in memory; it writes nothing to th
 ### Installing on the tablet
 
 The interface is touch-driven; the "English" or "中文" button on the welcome screen switches its language. The screens are:
+
+Choose the physical OPD model on first start. A saved choice is reused only for the same disk and can be changed on Welcome. Choosing it changes no partitions; it is saved on the ESP only during a confirmed installation or installer update.
 
 1. **Welcome**: on the right, the tablet's model, memory and storage, installed systems, battery and bootloader state; on the left, the "Project version". On a tablet without this project, tap "Start"; with it installed, this screen has option cards instead, see [After installation](#after-installation).
 2. **Choose a layout**: a card for each of the four layouts, its bar drawn to the systems' sizes; see [Layouts](#layouts) below. The row underneath is "Language and region": 简体中文 · 中国大陆, 繁體中文 · 台灣, English · US, English · UK, 日本語 · 日本 and 한국어 · 대한민국. It sets the installed system's language, region and time zone, and the country whose rules Wi‑Fi follows. Then tap "Continue", or first "Adjust sizes" to give the systems other sizes.
@@ -146,7 +148,7 @@ If the welcome screen does not offer the stopped operation (it stopped right aft
 
 The environment `fastboot boot installer.img` starts offers the same options.
 
-The "Check for update" button below them looks for a newer version, see [Upgrade](#upgrade). It is not shown while the last installation is unfinished: finish that one first with the first option.
+"Check online" fetches a newer upstream stable installer and reapplies local changes in memory before enabling it. "Import local update" reads a signed package for offline use. See [Upgrade](#upgrade). Both appear after an installation has finished.
 
 ## Upgrade
 
@@ -156,19 +158,21 @@ The files and settings on macOS stay. How to update depends on the version the t
 
 | Case | What to do |
 | --- | --- |
-| From 0.16.0 or earlier | A computer once more: run `fastboot boot` on the new version's `installer.img`, choose "Update to N", join Wi‑Fi and hold to start |
-| From 0.17.0 or later | The tablet alone, in the three steps below |
-| The new version changes the macOS version | The same, but it downloads about 13 GiB and needs free space, see [Changing the macOS version](#changing-the-macos-version) |
+| Already running this custom installer | Choose "Check online" for a compatible upstream stable release, or import a signed local package from macOS |
+| No "Install and update" menu entry | Use `fastboot boot` from a computer once, then update on the tablet |
+| The new version changes the macOS version | Use either path above; updating macOS needs about 13 GiB of downloads. See [Changing the macOS version](#changing-the-macos-version) |
 
-A tablet whose boot menu has no "Install and update" (installed from a computer and not yet updated on the tablet) also needs the computer once; after that the tablet is enough.
+A tablet not yet running this custom installer, or whose boot menu has no "Install and update", needs the computer once to boot the locally built image.
 
-On the tablet:
+Online update:
 
-1. Choose "Install and update" in the boot menu and tap "Check for update"; join Wi‑Fi first when the tablet is offline. On the macOS-only layout, hold a volume key while powering on to open the menu, or run `sudo boot-switch next menu` in macOS.
-2. When there is a new version, "Update installer to N" is shown; hold to start. The tablet downloads the new version's `installer.img` (96 MiB), checks it and writes it to the ESP in the place of the installation environment there. This step does not touch macOS, Android, Ubuntu or `boot_a`; if the network or the power goes, the environment there still works, and doing it again takes the download up where it stopped. When it does not fit on the ESP, nothing is written and the screen says how much it takes and how much is free.
-3. Tap "Restart". The tablet stops at the boot menu; choose "Install and update" again, which now starts the new version's environment, then "Update to N", and hold to start. Without a choice the tablet starts the default system after a while as usual, and this step can be done from the boot menu at any later time.
+1. Restart into "Install and update", tap "Check online" and join Wi‑Fi when prompted.
+2. For a newer compatible stable release, confirm "Update installer to N". The tablet downloads the current and target installer images and their original checksum lists, verifies both, then reapplies local changes in memory. An incompatible source interface or boot contract stops the update and keeps the current environment.
+3. After the environment update, restart into "Install and update" and choose "Update to N". The new release's prebuilt archives and Apple files still use their original checks. A change of macOS version downloads about 13 GiB of system files and requires additional free space. See [Changing the macOS version](#changing-the-macos-version).
 
-With the same macOS version, "Update to N" downloads only the one Apple file the kernel collection needs and this version's prebuilt archives, about 45 MiB together, and `installer.img` (96 MiB) when the ESP does not hold this version's environment yet, and builds the new boot payload in memory:
+Offline update: copy the signed `MacOS4ARM.zip` unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS. Do not extract or recompress it. Choose "Import local update", confirm "Update installer to N", restart and choose "Update to N" to upgrade the operating system. Compressed or encrypted ZIP members, unsupported macOS Data layouts and packages no newer than the running installer are rejected. When an upstream release exceeds the compatibility boundary, adapt and build locally, then import a signed package.
+
+With the same macOS version, "Update to N" downloads only the one Apple file the kernel collection needs and this version's prebuilt archives, about 45 MiB together, and builds the new boot payload in memory:
 
 | Item | On update |
 | --- | --- |

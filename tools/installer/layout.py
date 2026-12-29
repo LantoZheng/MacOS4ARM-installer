@@ -67,21 +67,29 @@ def _prefix_differs(parts, fixed):
     return next((w[0] for w, h in zip(want, have) if w != h), None)
 
 
-def identify(table):
-    """The model whose stock GPT TABLE carries before userdata."""
+def check_prefix(table):
+    """The protected prefix, including the identity and start of super, regardless of its length."""
     need(len(table.parts) >= 15, 'Missing userdata')
-    for name in VARIANTS:
-        if _prefix_differs(table.parts, protected(name)) is None:
-            return VARIANTS[name]
-    first = _prefix_differs(table.parts, protected(DEFAULT_MODEL))
+    fixed = protected(DEFAULT_MODEL)
+    fixed[13]['last'] = table.parts[13].last
+    first = _prefix_differs(table.parts, fixed)
+    need(first is None, f'Protected partition {first} differs from the supported layout')
+
+
+def identify(table, model=None):
+    """The host requires an explicit model when the GPT has no factory endpoint."""
+    check_prefix(table)
     super_ = table.parts[13]
-    fixed = CFG['protected'][13]
-    need(first == 14 and (super_.number, super_.first, super_.name, super_.kind) ==
-         (fixed['number'], fixed['first'], fixed['name'], fixed['type']),
-         f'Protected partition {first} differs from the supported layout')
+    for name, variant in VARIANTS.items():
+        if super_.last == variant['super_last_lba']:
+            need(model is None or model == name, f'--model {model} conflicts with the stock GPT of {name}')
+            return variant
+    if model is not None:
+        need(model in VARIANTS, f'Unknown model {model}')
+        return VARIANTS[model]
     known = ', '.join(f'{v["product"]} {v["super_last_lba"]}' for v in VARIANTS.values())
     raise ValueError(f'The GPT matches no supported model: super ends at sector {super_.last} ({known}); '
-                     'nothing was written')
+                     'for a resized super, specify --model on the host; nothing was written')
 
 
 @dataclass(frozen=True)
@@ -147,7 +155,13 @@ def parse(text):
     return Table(sectors, last, guid, parts)
 
 
-def validate(table):
+def validate(table, *, model=None):
+    kind = validate_layout(table)
+    identify(table, model)
+    return kind
+
+
+def validate_layout(table):
     """The kind of layout TABLE has. Its partitions may have been resized since plan() made them: whole GiB, alignment
     and adjacency are plan()'s, not asked here."""
     need(table.sectors >= MIN_DISK_SECTORS and table.last == table.sectors - 6,
@@ -155,9 +169,9 @@ def validate(table):
          + geometry(table.sectors, SECTOR, table.last))
     need([p.number for p in table.parts] == list(range(1, len(table.parts) + 1)), 'Unexpected partition numbering')
     need(len({p.name for p in table.parts}) == len(table.parts), 'Duplicate partition names')
-    model = identify(table)
+    check_prefix(table)
     data = table.part('userdata')
-    need(data.number == 15 and data.first == model['super_last_lba'] + 1 and data.kind == ANDROID,
+    need(data.number == 15 and data.first == table.part('super').last + 1 and data.kind == ANDROID,
          'userdata identity or start differs')
     for a, b in zip(table.parts, table.parts[1:]):
         need(a.first <= a.last < b.first, 'Overlapping or out-of-order partitions')
@@ -178,18 +192,27 @@ def validate(table):
     return kind
 
 
-def plan(table, layout, disk_bytes, *, android_gib=None, linux_gib=None):
+def plan(table, layout, disk_bytes, *, android_gib=None, linux_gib=None, model=None):
     """DISK_BYTES: the system disk the macos partition stores (0 to size the partition only)."""
-    validate(table)
+    # Only a host bundle has a predetermined allocation end. The tablet sizes from the live userdata start.
+    if model is None:
+        validate_layout(table)
+    else:
+        validate(table, model=model)
     need(layout in LAYOUT_SYSTEMS, 'Unknown requested layout')
     nvram_bytes = CFG['macos_nvram_mib'] * MIB
     need(nvram_bytes > 0 and nvram_bytes % (ALIGN * SECTOR) == 0, 'Invalid NVRAM size')
     android_gib = CFG['android_gib'] if android_gib is None else android_gib
     need(isinstance(android_gib, int) and android_gib >= CFG['android_gib'],
          f'android-gib must be at least {CFG["android_gib"]} GiB')
-    user_last = table.part('userdata').first + android_gib * GIB // SECTOR - 1
+    # Moving the super/userdata boundary changes userdata's size, not where the bundle starts.
+    data = table.part('userdata')
+    base = VARIANTS[model]['super_last_lba'] + 1 if model is not None else data.first
+    user_last = base + android_gib * GIB // SECTOR - 1
     need(user_last < table.last, 'Android allocation exceeds disk')
-    user = replace(table.part('userdata'), last=user_last)
+    user = replace(data, last=user_last)
+    need(user.size >= CFG['android_gib'] * GIB,
+         f'Enlarged super leaves less than {CFG["android_gib"]} GiB for userdata; increase --android-gib for both build and install')
     cursor = align(user.last + 1)
     parts = table.parts[:14] + [user]
     def add(name, blocks):

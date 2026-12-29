@@ -43,6 +43,7 @@ from layout import (
     show,
     stock,
     validate,
+    validate_layout,
 )
 import boot_slot
 import identity
@@ -205,24 +206,34 @@ class Installer:
         return projects
 
     def read_tablet(self, raw):
+        self.inspect_tablet(raw)
+        model = getattr(self.args, 'model', None)
+        self.existing = validate(self.table, model=model)
+        self.use_model(identify(self.table, model))
+
+    def inspect_tablet(self, raw):
         model = re.search(r'^MODEL=(.*)$', raw, re.M)
         cmdline = re.search(r'^CMDLINE=(.*)$', raw, re.M)
         product, codename = BOARD['CONFIG']['variants'][0]['product'], BOARD['DTS'].stem
         need(model and (model[1] == product or f',{codename}-' in model[1]), 'Wrong tablet model')
         need(cmdline is not None, 'Missing bootloader identity')
         words = cmdline[1].split()
-        projects = self.boot_identity(words)
+        self.projects = self.boot_identity(words)
         need('rdinit=/init' in words and 'erhai.installer=1' in words, 'Not running the RAM installer')
         mounts = raw.partition('\nMOUNTS\n')[2]
         need(not re.search(r'^/dev/(?:sd|disk/)', mounts, re.M), 'A storage filesystem is already mounted')
         self.raw = raw
         self.table = parse(raw)
-        self.existing = validate(self.table)
-        tablet = self.model = identify(self.table)
+
+    def use_model(self, tablet):
+        self.model = tablet
+        projects = self.projects
+        model = getattr(self.args, 'model', None)
+        self.model_args = ['--model', model] if model else []
         if projects is not None:
             need(any(pid in tablet['project_ids'] for pid in projects),
                  f'Project ID {", ".join(projects)} is not one of the {tablet["product"]}\'s '
-                 f'({", ".join(tablet["project_ids"])}), the model its GPT is from; nothing was written')
+                 f'({", ".join(tablet["project_ids"])}), the selected model; nothing was written')
         print(f'Model: {tablet["product"]} ({tablet["name"].upper()}), project ID {", ".join(projects or ["from the GPT"])}')
         if self.manifest is not None:
             built = VARIANTS.get(self.manifest.get('model'), {}).get('product', 'another model')
@@ -474,6 +485,7 @@ class Installer:
     def resume_command(self):
         return shlex.join([
             'python3', 'tools/install', 'resume', '--serial', self.args.serial, '--bundle', str(self.bundle),
+            *self.model_args,
             '--work', str(self.work), '--execute' if self.state.get('keep_android_linux') else '--erase-android',
             *(('--next-boot', self.args.next_boot) if self.args.next_boot else ()),
         ])
@@ -486,7 +498,7 @@ class Installer:
         self.check_memory()
         need(self.manifest.get('layout') == self.args.layout, 'Bundle was built for a different layout')
         self.validate_next_boot()
-        new = plan(self.table, self.args.layout, self.manifest['disk_bytes'],
+        new = plan(self.table, self.args.layout, self.manifest['disk_bytes'], model=self.model['name'],
                    android_gib=getattr(self.args, 'android_gib', None),
                    linux_gib=getattr(self.args, 'linux_gib', None))
         if keep:
@@ -729,7 +741,7 @@ class Installer:
             print('WARNING macOS works without it, but automatic brightness and automatic rotation stay off. '
                   'To add it later, run update with this bundle; it builds the pack when the ESP has none:', flush=True)
             print('WARNING   ' + shlex.join(['python3', 'tools/install', 'update', '--serial', self.args.serial,
-                                           '--bundle', str(self.bundle), '--work', '/path/to/new-private-work',
+                                           *self.model_args, '--bundle', str(self.bundle), '--work', '/path/to/new-private-work',
                                            '--execute']), flush=True)
             return None
 
@@ -978,7 +990,7 @@ class Installer:
             resume_cmd = self.resume_command()
             restore_cmd = shlex.join([
                 'python3', 'tools/install', 'restore-android', '--serial', self.args.serial,
-                '--bundle', str(self.bundle), '--backup', str(self.work / 'backup'), '--erase-android',
+                *self.model_args, '--bundle', str(self.bundle), '--backup', str(self.work / 'backup'), '--erase-android',
             ])
             print('WARNING boot_a readback differed from the verified image; restoring the RAM installer into '
                   'boot_a so fastboot boot stays usable.', flush=True)
@@ -1118,6 +1130,9 @@ class Installer:
         need(self.channel.run(f'if [ -f {isc_volumes.TOOL} ]; then echo present; fi') == 'present',
              f'The installer environment has no {isc_volumes.TOOL}: an installer.img goes with the tools/install of its own version; '
              'nothing was written')
+        if self.model_args:
+            need(self.channel.run(f"if grep -q -e '--model' {isc_volumes.TOOL}; then echo present; fi") == 'present',
+                 'This installer.img lacks --model support; build the bundle with this checkout before updating')
         installed = self.installed_version()
         systems = LAYOUT_SYSTEMS[self.manifest['layout']]
         need((self.existing == 'linux-macos') == ('linux' in systems), 'Linux presence differs from bundle layout')
@@ -1257,7 +1272,7 @@ class Installer:
 
         # The tool reads the store anew, as the system written above marked its pages there. Before boot_a: a failure here must not
         # come between writing boot_a and marking it.
-        print(self.channel.run(f'python3 {isc_volumes.TOOL}'), flush=True)
+        print(self.channel.run(shlex.join(['python3', isc_volumes.TOOL, *self.model_args])), flush=True)
 
         if boot_target is not None:
             # The saved VERSION names the system the saved BOOT.BIN is for.
@@ -1394,7 +1409,7 @@ class Installer:
         need(self.owns_backup(record), 'Backup belongs to a different tablet or disk')
         need(digest(backup / 'table.txt') == record['table_sha256'], 'GPT backup differs from saved record')
         saved = parse((backup / 'table.txt').read_text())
-        kind = validate(saved)
+        kind = validate_layout(saved)
         place = lambda table: [(p.number, p.first, p.last, p.name, p.guid) for p in table.parts[:14]]
         need(place(saved) == place(self.table), 'Protected partitions differ from backup')
         # Types and flags of the A/B pairs change with the active slot.
@@ -1441,9 +1456,10 @@ def cli(argv=None):
     p = argparse.ArgumentParser(description='Standalone Erhai installer. Default: read-only plan.')
     p.add_argument('action', nargs='?', choices=('inspect', 'install', 'resume', 'update', 'restore-android'), default='install')
     p.add_argument('--serial', required=True)
+    p.add_argument('--model', choices=VARIANTS, help='Tablet model, required when super has been resized')
     p.add_argument('--bundle', type=Path, help='Local bundle produced by tools/installer-pack')
     p.add_argument('--layout', choices=LAYOUTS, default='macos')
-    p.add_argument('--android-gib', type=int, help='install: Android userdata size in GiB (default: board minimum)')
+    p.add_argument('--android-gib', type=int, help='install: userdata GiB relative to the stock super boundary (default: board minimum)')
     p.add_argument('--linux-gib', type=int, help='install: total Linux (rootfs + data) size in GiB (default: 50/50 split)')
     p.add_argument('--keep-android-linux', action='store_true',
                    help='install: keep every partition before macOS (Android userdata, Linux) and its data; replace '

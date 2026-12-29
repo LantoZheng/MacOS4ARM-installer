@@ -163,7 +163,7 @@ A bundle can be large and contains Apple files and the account data of the build
 
 The system disk's size follows from the layout and the target tablet's partitions, so the build needs to know the tablet's capacity:
 
-- `--model`: `opd2413` (default, OnePlus Pad 2 Pro), `opd2409` (OPPO Pad 4 Pro) or `opd2415` (OnePlus Pad 3). The model decides the size of the macOS partition and the model's own stock files; the installer identifies the model from the tablet's partition table and refuses a bundle for another;
+- `--model` selects `opd2413` (default, OnePlus Pad 2 Pro), `opd2409` (OPPO Pad 4 Pro) or `opd2415` (OnePlus Pad 3). The model determines the macOS partition size and stock files. The installer refuses a bundle for another model.
 - `--disk-gib 256` or `512` (default 512) picks a standard capacity, 60817408 or 124196864 sectors of 4096 bytes; when the tablet has another number, give it with `--disk-sectors`, which takes precedence over `--disk-gib`. Some 256 GB tablets have 61716480 sectors. To read it, download `installer.img` from the Release, [enter fastboot](INSTALL.en.md#entering-fastboot) and run `python3 tools/install inspect --serial SERIAL --installer-image installer.img` (read-only): the number is in the line `Disk: N sectors`;
 - `--android-gib`: the size of Android's `userdata`, at least 16, default 16;
 - `--linux-gib`: the total size of the two Linux partitions, more than 60, of which `linux_rootfs` takes a fixed 60; at least 68 is recommended for a fresh installation. To upgrade an installed system, pass the actual total of the tablet's two Linux partitions (65 for the 64 + 1 GiB of older versions); by default the space after `userdata` is split evenly between Linux and macOS (within 8 MiB).
@@ -283,30 +283,34 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 Without `--prebuilt-sums` the environment carries no such list; the computer route can drive it, but it cannot install on the tablet.
 
-### Trying an unpublished version on the tablet
+### Local installer and update package
 
-The released `installer.img` fetches this version's assets (itself and the four prebuilt archives) from `v<VERSION>/` of the GitHub Release. To try a version that is not published yet on the tablet, build a test installer image that fetches them from your host:
+The custom installer still needs a local source build for first boot. Later it can check for a newer upstream stable release on the tablet, verify the original installer and checksum list for that version, and apply local adaptation to the new environment. Incompatible source interfaces or boot contracts are rejected and the current environment stays in place. A macOS upgrade uses that release's pins and prebuilt checksums.
 
-1. Make the prebuilt archives from the output directory of a source build (see the previous section):
+```sh
+sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
+python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-installer \
+  --prebuilt-sums /path/to/archive-sums
+```
 
-   ```sh
-   tools/build prebuilt --inputs /path/to/inputs --output /path/to/build --dist /path/to/serve/v$(cat VERSION)
-   ```
+Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The confirmed model is saved on the ESP with the disk GUID. Online updates write and read back a new adapted environment before switching the boot menu. System installation still needs internet access for the upstream release's pinned prebuilt archives.
 
-2. Build the test image from the same source, with `--release-base` set to an address the tablet can reach (without `v<VERSION>`), and put it in place of the output directory's `installer.img`:
+If an upstream change is incompatible, adapt and build locally, then use the original release checksum list, including the upstream `installer.img` entry, for a signed offline fallback:
 
-   ```sh
-   python3 tools/installer-build --inputs /path/to/inputs --output /path/to/test-installer \
-     --prebuilt-sums /path/to/serve/v$(cat VERSION)/PREBUILT-SHA256SUMS --release-base http://192.168.1.10:8000
-   cp /path/to/test-installer/installer.img /path/to/serve/v$(cat VERSION)/installer.img
-   ```
+```sh
+python3 tools/installer-package --image /path/to/ram-installer/installer.img \
+  --sums /path/to/release/PREBUILT-SHA256SUMS --output /path/to/MacOS4ARM.zip
+```
 
-3. Serve `/path/to/serve` from the host with any HTTP server, for example `python3 -m http.server 8000 --directory /path/to/serve`, reachable from the tablet's Wi‑Fi;
-4. `fastboot boot` the test image and follow [Installing on the tablet](INSTALL.en.md#installing-on-the-tablet).
-
-The environment downloads the prebuilt archives (checked against the embedded list) and the installation environment it writes to the ESP (`installer.img`, checked to be the one running) from `<URL>/v<VERSION>/`. Apple's files still come from Apple. Release images are built without `--release-base`.
+The tool uses the matching private signing key at `~/.config/MacOS4ARM/installer.ed25519`, outside the repository and package, and replaces the image checksum with the custom image's checksum in the signed package. It checks the embedded `VERSION`, `local_update.py` and `setup_server.py` against this checkout and the archive checksums against the supplied release list. Copy the ZIP unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS, then follow [Upgrade](INSTALL.en.md#upgrade). Only newer versions are accepted. Compressed or encrypted ZIP members are unsupported; use the packaging tool rather than a general ZIP application.
 
 ## Installing from a computer
+
+If you resized `super`, give the actual model to both `tools/build bundle` and `tools/install`, for example `--model opd2413`. Include it on install, update, inspect, resume and restore commands. The custom tablet UI instead requires the physical OPD model to be selected.
+
+The bundle measures `--android-gib` from the stock end of `super`. Shrinking `super` adds the released space to `userdata`. Enlarging it subtracts the same amount. Leave at least 16 GiB of actual `userdata` by increasing `--android-gib` equally for the build and install. The macOS partition must still match the bundle.
+
+For updates with `--model`, let `tools/build bundle` build `installer.img` from this checkout. An unmodified release image lacks the model option in its update helper.
 
 Put the tablet in bootloader fastboot and connect it.
 
@@ -380,7 +384,7 @@ On an error the output ends with a Python error; the useful part is the last lin
 
 | Partition | On a fresh installation |
 | --- | --- |
-| `userdata`, `metadata` | Erased. `userdata` shrinks to 16 GiB or the size given with `--android-gib` |
+| `userdata`, `metadata` | Erased. The base allocation for `userdata` is 16 GiB or the value of `--android-gib`, adjusted for any change to `super` |
 | The space after `userdata` | Repartitioned: with Linux, `linux_rootfs` (60 GiB) and `linux_data`; then `macos_esp` (1 GiB), `macos_nvram` (8 MiB) and `macos` |
 | `boot_a` | First the RAM installer environment; after the trial boot passes, the final boot image, read back in full, then [marked as started successfully](INSTALL.en.md#partitions-written) |
 | `init_boot_a`, `vendor_boot_a` | Not written. Layouts with Android require them to be stock and refuse otherwise |
@@ -653,7 +657,7 @@ When the installer fails after starting the RAM installer environment (a preview
 | `Installer USB serial did not appear` | The USB serial port of the installer environment did not appear within 120 seconds | Try another cable or USB port and make sure the udev rule is installed; otherwise name the port with `--port` (Linux `/dev/ttyACM0`, macOS `/dev/cu.usbmodem…`) |
 | `Multiple serial devices; select one with --port` | The computer has more than one candidate port | Name it with `--port` |
 | `Wrong tablet model`, `Wrong board project ID`, `Serial port belongs to a different tablet` | Not a supported model, or `--serial` is not this tablet | Check the model and the serial number in `fastboot devices` |
-| `The GPT matches no supported model: super ends at sector N …` | `super` does not end where the stock table of any supported model ends it, so the model is not known | Nothing was written. Open an issue with the full output |
+| `The GPT matches no supported model: super ends at sector N …` | The end of `super` matches no stock model | For an intentional resize, specify the tablet's `--model` on the computer. Otherwise report the unexpected layout |
 | `Project ID … is not one of the …'s` | The model the partition table shows and the project ID do not agree | Nothing was written. Open an issue with the full output |
 | `This bundle is for the …; build one for this tablet with --model …` | The bundle was built for another model | Rebuild with the `--model` given |
 | `The boot firmware cannot build a memory map from this tablet's device tree` | The boot firmware cannot handle this tablet's device tree | Nothing was written. Open an issue |
@@ -875,7 +879,7 @@ The RAM installer environment:
 python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-installer
 ```
 
-It writes `installer.img`, `build.json`, `initramfs.list` and `esp/` (`Image`, `initramfs.img`, `erhai.dtb`, `cmdline`) for "Install and update" on the ESP. It uses the Linux kernel, device tree and firmware of the pinned OnePlus Ubuntu release's setup image (`[linux_boot]` in `pins/kernel-build.lock.toml`); `socinfo` and `apfs.ko` are compiled in the build container from the kernel source at the same commit with the kernel's own toolchain (`[[kernel_tool]]` in `pins/installer.lock.toml`), and the build stops when their configuration differs from the one the kernel carries; `apfs.ko` also gets the compatibility patch in `boot/installer/patches/`. The userland is the Ubuntu arm64 packages pinned in `pins/installer.lock.toml` (BusyBox, partitioning and filesystem tools, Wi‑Fi, Python 3.12), plus the touch interface (`boot/installer/ui/`, inputs in `pins/installer-ui.lock.toml`), statically linked APFS tools and the repository sources the installer runs. It needs Docker. `--session-seconds` changes the idle exit time (default 900 seconds); for `--prebuilt-sums` and `--release-base` see [Prebuilt archives](#prebuilt-archives) and [Trying an unpublished version on the tablet](#trying-an-unpublished-version-on-the-tablet).
+It writes `installer.img`, `build.json`, `initramfs.list` and `esp/` (`Image`, `initramfs.img`, `erhai.dtb`, `cmdline`) for "Install and update" on the ESP. It uses the Linux kernel, device tree and firmware of the pinned OnePlus Ubuntu release's setup image (`[linux_boot]` in `pins/kernel-build.lock.toml`); `socinfo` and `apfs.ko` are compiled in the build container from the kernel source at the same commit with the kernel's own toolchain (`[[kernel_tool]]` in `pins/installer.lock.toml`), and the build stops when their configuration differs from the one the kernel carries; `apfs.ko` also gets the compatibility patch in `boot/installer/patches/`. The userland is the Ubuntu arm64 packages pinned in `pins/installer.lock.toml` (BusyBox, partitioning and filesystem tools, Wi‑Fi, Python 3.12), plus the touch interface (`boot/installer/ui/`, inputs in `pins/installer-ui.lock.toml`), statically linked APFS tools and the repository sources the installer runs. It needs Docker. `--session-seconds` changes the idle exit time (default 900 seconds); for `--prebuilt-sums` see [Prebuilt archives](#prebuilt-archives) and [Local installer and update package](#local-installer-and-update-package).
 
 The bundle:
 
