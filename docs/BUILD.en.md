@@ -285,7 +285,7 @@ Without `--prebuilt-sums` the environment carries no such list; the computer rou
 
 ### Local installer and update package
 
-The custom installer still needs a local source build for first boot. Later it can check for a newer upstream stable release on the tablet, verify the original installer and checksum list for that version, and apply local adaptation to the new environment. Incompatible source interfaces or boot contracts are rejected and the current environment stays in place. A macOS upgrade uses that release's pins and prebuilt checksums.
+First boot needs a custom installer built from local source. Later the tablet fetches system archives and checksums from the official stable release without downloading its installer image. The archives must match the prebuilt manifest, and the official Apple kernel build pins must match the retained environment. Only after preflight does it update the system and matching boot files. The custom installer environment updates only from a signed local package. An upstream pin mismatch stops before writing to the device.
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -293,9 +293,9 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
   --prebuilt-sums /path/to/archive-sums
 ```
 
-Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The confirmed model is saved on the ESP with the disk GUID. Online updates write and read back a new adapted environment before switching the boot menu. System installation still needs internet access for the upstream release's pinned prebuilt archives.
+Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The confirmed model is saved on the ESP with the disk GUID. Online system updates retain this environment, preflight the release, then update the system payload and any matching boot components. The tablet fetches and verifies system prebuilt archives from the official release.
 
-If an upstream change is incompatible, adapt and build locally, then use the original release checksum list, including the upstream `installer.img` entry, for a signed offline fallback:
+Rebuild a newer installer from local source and package it with the release checksum list for its matching system version. This signed package imports only the custom installer environment on the tablet:
 
 ```sh
 python3 tools/installer-package --image /path/to/ram-installer/installer.img \

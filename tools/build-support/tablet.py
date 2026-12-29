@@ -745,7 +745,7 @@ def update(esp, layout, downloads, progress=None, *, out=None, model=None, prebu
     _fresh(work, output)
     tools = apfs_vm.Local(work, module, programs)
     installed = json.loads((esp / 'EFI/DARWIN/VERSION').read_text())
-    version = (REPO / 'VERSION').read_text().strip()
+    version = runpy.run_path(str(REPO / 'tools/project_identity.py'))['version']()
     source = prebuilt_source or f'{runpy.run_path(str(SUPPORT / "prebuilt.py"))["DEFAULT_RELEASE_BASE"]}/v{version}'
     ipsw, members = apple_members(build['PIN']['desktop_collection']['build'])
     kernelcache = members['KernelCache']

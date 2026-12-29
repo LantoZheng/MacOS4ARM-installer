@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""The four transactions of the installer that runs on the tablet: install, reinstall macOS (Android and Linux kept),
-update to this version (the data kept, and macOS too when it is this version's) and restore Android. They are the host installer's checks, plan and
+"""The tablet can install, reinstall macOS, update the system, import a signed installer and restore Android. They are the host installer's checks, plan and
 steps (main.Installer) over the local backend (transport.LocalSerial, LocalFastboot), with what the tablet does
 differently:
 
@@ -26,7 +25,6 @@ import shlex
 import shutil
 import struct
 import tempfile
-import urllib.request
 import uuid
 import zlib
 
@@ -55,9 +53,6 @@ ENV = ('Image', 'initramfs.img', 'erhai.dtb', 'cmdline')
 SAVED_FILES = ('identity/IDENTITY.BIN', 'sensors/erhai-sensors.pack', 'kept/unixnu.toml')
 MIN_BATTERY = 30
 MODES = ('update', 'reinstall-macos', 'install', 'restore-android', 'update-installer')
-RELEASES_API = 'https://api.github.com/repos/yzddmr6/onepluspad-2pro-macos/releases'
-# Linux sends a SYN at 0, 1, 3 and 7 s (initial RTO 1 s, RFC 6298 2.1, doubled each time): four tries.
-RELEASE_TIMEOUT = 15
 # Language, locale and time zone of each region the installer offers; the Wi-Fi country code is the locale's region.
 REGIONS = {
     'zh_CN': ('zh-Hans', 'zh_CN', 'Asia/Shanghai'),
@@ -97,35 +92,9 @@ def parse_version(text):
     return tuple(int(part) for part in match.groups()) if match else None
 
 
-def latest_release(releases_url=RELEASES_API):
-    """Newest published stable release with both installer assets."""
-    request = urllib.request.Request(
-        releases_url,
-        headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'onepluspad-2pro-macos'},
-    )
-    with urllib.request.urlopen(request, timeout=RELEASE_TIMEOUT) as response:
-        entries = json.loads(response.read().decode('utf-8'))
-    best = None
-    for entry in entries if isinstance(entries, list) else ():
-        if not isinstance(entry, dict) or entry.get('draft') or entry.get('prerelease'):
-            continue
-        tag = entry.get('tag_name') or ''
-        parsed = parse_version(tag)
-        if not parsed:
-            continue
-        by_name = {a.get('name'): a for a in entry.get('assets') or () if isinstance(a, dict)}
-        sums, img = by_name.get('PREBUILT-SHA256SUMS'), by_name.get('installer.img')
-        if not (sums and img and sums.get('browser_download_url') and img.get('browser_download_url')):
-            continue
-        candidate = (parsed, dict(
-            version='.'.join(str(n) for n in parsed),
-            tag=tag,
-            sums_url=sums['browser_download_url'],
-            image_url=img['browser_download_url'],
-        ))
-        if best is None or candidate[0] > best[0]:
-            best = candidate
-    return best[1] if best else None
+def latest_release():
+    import online_update
+    return online_update.latest_release()
 
 
 def attribute(path):
@@ -551,35 +520,8 @@ class TabletInstaller(main.Installer):
         package = data_package.read_package(self.installed_system(), size + CFG['sector_bytes'])
         return local_update.unpack(package, size)
 
-    def stage_online(self, staged, own):
-        """Verify both upstream images before deriving the local changes and applying them in RAM."""
-        import online_update
-        module, release = self.assembly(), self.target_release
-        size = int(self.fb.variable('partition-size:boot_a'), 16)
-        progress = module['Progress'](self.events.transferred, 'download', 2 * size)
-
-        def extract(directory, image_url, sums_url):
-            sums = directory.with_suffix('.sums')
-            module['download'](sums_url, sums, module['Progress'](None, 'download', 0), lambda part: None)
-            expected = module['parse_sha256sums'](sums.read_text())
-            sha = expected.get('installer.img')
-            need(sha, 'PREBUILT-SHA256SUMS lists no installer.img')
-
-            def verify(part):
-                need(part.stat().st_size == size and main.digest(part) == sha, f'{image_url}: wrong size or SHA-256')
-            image = directory.with_suffix('.img')
-            module['download'](image_url, image, progress, verify)
-            self.channel.run(f'erhai-self-image {quote(directory)} --from {quote(image)} --any')
-            image.unlink()
-            return expected
-
-        reference = self.work / 'reference'
-        extract(reference, own['url'], own['url'].rsplit('/', 1)[0] + '/PREBUILT-SHA256SUMS')
-        sums = extract(staged, release['image_url'], release['sums_url'])
-        online_update.adapt(reference, staged, release['version'], sums=sums)
-
     def update_installer(self):
-        """Stage the signed local package or adapt a verified release before taking the ESP for writing."""
+        """Stage the signed local package before taking the ESP for writing."""
         self.events.step('check')
         self.check_power()
         release, own = self.target_release, self.own_env()[0]
@@ -587,13 +529,11 @@ class TabletInstaller(main.Installer):
              'A newer installer is required')
         self.events.step('download')
         staged, image = self.work / 'installer-env', self.work / 'installer.img'
-        if 'image' in release:
-            image.write_bytes(release['image'])
-            digest = main.digest(image)
-            need(digest == release['sha256'], f"installer.img: SHA-256 {digest}, expected {release['sha256']}")
-            self.channel.run(f'erhai-self-image {quote(staged)} --from {quote(image)} --any')
-        else:
-            self.stage_online(staged, own)
+        need('image' in release, 'Import a signed local installer package')
+        image.write_bytes(release['image'])
+        digest = main.digest(image)
+        need(digest == release['sha256'], f"installer.img: SHA-256 {digest}, expected {release['sha256']}")
+        self.channel.run(f'erhai-self-image {quote(staged)} --from {quote(image)} --any')
         directory = env_directory(release['version'], (staged / 'cmdline').read_text())
         with self.esp(write=True) as root:
             need((root / main.MENU).is_file(), 'Missing boot menu')
@@ -891,11 +831,32 @@ class TabletInstaller(main.Installer):
         layout = self.installed_layout()
         need(layout is not None, 'macOS is not installed here')
         self.args.layout = layout
-        self.name_staged(self.installed_system(), self.esp_device())
+        release = self.target_release
+        if release:
+            pending, _ = self.staged_files(self.installed_system(), self.esp_device())
+            need(not pending, 'Finish the interrupted macOS update before checking for a new release')
+        else:
+            self.name_staged(self.installed_system(), self.esp_device())
         self.events.step('download')
-        self.fetch_env(self.table, self.prepare_env(True))
+        state = self.read_esp()
+        installed = parse_version((state.get('version') or {}).get('version'))
+        bundled = parse_version(self.own_env()[0]['version'])
+        if release:
+            need(not change, 'This macOS build requires a compatible local installer')
+            need(installed and parse_version(release['version']) > installed, 'A newer system release is required')
+        else:
+            need(not installed or bundled >= installed, 'Use online update to avoid a system downgrade')
+        with self.esp() as root:
+            directory = self.own_env()[1]
+            need(main.menu_config.installer_directory((root / main.MENU).read_text()) == directory and
+                 self.channel.run(f'if erhai-self-image {quote(root / directory)}; then echo present; fi') == 'present',
+                 'Restore the local installer from a signed package before updating')
         self.outputs.update(self.assemble_beside(change['place']) if change else self.boot_components())
         version = json.loads(self.file('version').read_text())
+        if release:
+            need(version['version'] == release['version'], 'Assembled system version differs from the target')
+        with self.esp(write=True) as root:
+            self.save_model(root)
         files = {role: dict(name=Path(path).name, bytes=Path(path).stat().st_size, sha256=main.digest(path))
                  for role, path in self.outputs.items()}
         self.manifest = dict(version, layout=layout, store_bytes=self.table.part(MACOS_NAME).size, files=files)
@@ -911,11 +872,31 @@ class TabletInstaller(main.Installer):
         return path
 
     def boot_components(self):
-        """This version's files for the installed macOS."""
-        with self.esp() as root:
-            return self.assembly()['update'](
-                esp=root, layout=self.args.layout, downloads=self.downloads(), progress=self.events.transferred,
-                model=self.model['name'], prebuilt_source=assets())['files']
+        """Build the selected release using the retained installation environment."""
+        options = dict(prebuilt_source=assets())
+        release = self.target_release
+        previous = {}
+        if release:
+            sums = self.work / 'PREBUILT-SHA256SUMS'
+            sums.write_text(release['sums'])
+            options.update(prebuilt_source=release['assets'], sums=sums)
+            # The project image, kernel collection and firmware are built in this process and its children.
+            target = dict(ERHAI_SYSTEM_VERSION=release['version'])
+            if 'revision' in release:
+                target['PROJECT_REVISION'] = release['revision']
+            previous = {key: os.environ.get(key) for key in target}
+            os.environ.update(target)
+        try:
+            with self.esp() as root:
+                return self.assembly()['update'](
+                    esp=root, layout=self.args.layout, downloads=self.downloads(), progress=self.events.transferred,
+                    model=self.model['name'], **options)['files']
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
     def assemble_beside(self, place):
         """This version's macOS assembled in PLACE, for the region the installation has, and the files that go with it."""

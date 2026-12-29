@@ -436,11 +436,16 @@ class FakeAssembly:
         return dict(esp=esp, files=dict(stage0=out / 'stage0.bin', uefi_esp=out / 'uefi-esp.img'), stats={},
                     layout=json.loads((esp / main.SCAN / 'disk.json').read_text()))
 
-    def update(self, esp, layout, downloads, progress, model, prebuilt_source=None):
+    def update(self, esp, layout, downloads, progress, model, prebuilt_source=None, sums=None):
+        target_version = None
+        if sums:
+            identity = runpy.run_path(str(REPO / 'tools/project_identity.py'))
+            target_version = identity['version']()
+            self.online = (prebuilt_source, sums.read_text(), identity['firmware']()['system-firmware-version'])
         assert model == getattr(self.tablet, 'model', 'opd2413'), model
         progress('download', 1 << 20, 1 << 20)
         inventory = json.loads((esp / main.SCAN / 'root-inventory.json').read_text())['records']
-        out, tree = self.outputs(layout, 'test-update', MACOS if inventory == RECORDS else NEXT)
+        out, tree = self.outputs(layout, target_version or 'test-update', MACOS if inventory == RECORDS else NEXT)
         files = dict(payload=tree / 'EFI/DARWIN/BOOT.BIN', version=tree / 'EFI/DARWIN/VERSION',
                      uni_xnu_efi=tree / 'EFI/UniXNU/UniXNU.efi', stage0=out / 'stage0.bin', uefi_esp=out / 'uefi-esp.img')
         if 'linux' in LAYOUT_SYSTEMS[layout]:
@@ -904,12 +909,11 @@ class TabletFlows(unittest.TestCase):
         image = t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}' / OWN_DIR / 'Image'
         image.write_bytes(b'an older kernel')
         before = self.esp_files(t)
-        with self.assertRaises(OSError), contextlib.redirect_stdout(self.log):
-            self.installer(t, 'update', run=3).run()
-        self.assertEqual(self.esp_files(t), before)
-        t.assembly.network = True
-        self.run_installer(self.installer(t, 'update', run=4))
-        self.assertEqual(image.read_bytes(), b'installer Image')
+        for run, network in enumerate((False, True), 3):
+            t.assembly.network = network
+            with self.assertRaisesRegex(ValueError, 'Restore the local installer'), contextlib.redirect_stdout(self.log):
+                self.installer(t, 'update', run=run).run()
+            self.assertEqual(self.esp_files(t), before)
 
     def cut_boot_write(self, app):
         """Run APP and cut the power when the last page of the new boot_a's payload and its AVB data are not yet written."""
@@ -1147,16 +1151,39 @@ class TabletFlows(unittest.TestCase):
                         raise OSError('Read-only file system')
         self.assertFalse((t.root / tablet.ESP_MOUNT.lstrip('/')).is_symlink())
 
-    def test_update_from_computer_without_esp_installer_dir_creates_it(self):
+    def test_system_update_requires_the_existing_local_environment(self):
         t, _ = self.install('android-macos')
         store = t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}'
         shutil.rmtree(store / tablet.DIR)
+        before = self.esp_files(t)
+        with self.assertRaisesRegex(ValueError, 'Restore the local installer'):
+            self.run_installer(self.installer(t, 'update'))
+        self.assertEqual(self.esp_files(t), before)
+
+    def test_online_system_preserves_local_environment_and_blocks_downgrade(self):
+        t, _ = self.install('android-macos')
+        store = t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}'
+        version = store / 'EFI/DARWIN/VERSION'
+        version.write_text(json.dumps(dict(json.loads(version.read_text()), version='1.0.0')))
+        before = self.esp_files(t)
+        app = self.installer(t, 'update')
+        app.target_release = dict(version='1.0.1', assets='https://release.example/v1.0.1', sums='verified sums', revision='abcdef123456')
         t.events.clear()
-        self.run_installer(self.installer(t, 'update'))
+        self.run_installer(app)
+        self.assertEqual(t.assembly.online[:2], ('https://release.example/v1.0.1', 'verified sums'))
+        self.assertTrue(t.assembly.online[2].endswith(' 1.0.1 (abcdef123456)'))
+        self.assertNotIn('ERHAI_SYSTEM_VERSION', os.environ)
+        self.assertEqual(json.loads(version.read_text())['version'], '1.0.1')
         files = self.esp_files(t)
-        self.assertEqual(files['EFI/DARWIN/BOOT.BIN'], b'payload test-update')
-        for name in tablet.ENV:
-            self.assertIn(f'{OWN_DIR}/{name}', files)
+        for name in [main.MENU, tablet.MODEL, *(f'{OWN_DIR}/{name}' for name in tablet.ENV)]:
+            self.assertEqual(before[name], files[name])
+        self.assertNotIn(('download', 'installer.img'), t.events)
+        for i, target in enumerate((None, app.target_release), 1):
+            repeat = self.installer(t, 'update', run=i)
+            repeat.target_release = target
+            with self.assertRaisesRegex(ValueError, 'downgrade|newer system'):
+                self.run_installer(repeat)
+            self.assertEqual(files, self.esp_files(t))
 
     def test_an_update_without_room_for_another_macos_writes_nothing(self):
         esp = lambda t, rel: t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}' / rel   # noqa: E731
@@ -1669,6 +1696,7 @@ class Protocol(unittest.TestCase):
         sent = []
         server = setup.Server(sent.append, net='/nonexistent/erhai-net', release={}, reboot=lambda a: None,
                               installer_options={}, mark=lambda: None)
+        server.esp = {}
         server.probe = type('Probe', (), {'installed_layout': lambda self: 'macos', 'new_macos': lambda self: None})()
         server.handle(dict(action='mode', value='update'))
         error = self.check(sent[-1])
@@ -2261,10 +2289,11 @@ class SelfUpdate(unittest.TestCase):
         self.assertIsNone(self.sent[-1]['target_version'])
 
     def test_an_update_shows_what_it_downloads(self):
-        # The kernel collection's member and the prebuilt archives; the environment where the ESP has another.
-        for directory, mib in ((OWN_DIR, 45), (tablet.DIR + '/0.15.0-b2b2b2b2', 141)):
+        # System downloads exclude the retained installer environment.
+        for directory, mib in ((OWN_DIR, 45), (tablet.DIR + '/0.15.0-b2b2b2b2', 45)):
             server = self.server(lambda: None, online=False, directory=directory)
             server.probe.new_macos = lambda: None
+            server.release['version'] = '0.17.0'
             shown = self.press(server, action='mode', value='update')
             self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', mib))
 
@@ -2273,6 +2302,14 @@ class SelfUpdate(unittest.TestCase):
         server.installer, server.mode = server.probe, 'update-installer'
         with mock.patch.object(server.installer, 'esp') as esp:
             server.fail('download', ValueError('incompatible installer'))
+            esp.assert_not_called()
+        self.assertIsNone(self.sent[-1]['log'])
+
+    def test_rejected_system_download_never_opens_esp_for_logging(self):
+        server = self.server(lambda: None)
+        server.installer, server.mode = server.probe, 'update'
+        with mock.patch.object(server.installer, 'esp') as esp:
+            server.fail('download', ValueError('incompatible system'))
             esp.assert_not_called()
         self.assertIsNone(self.sent[-1]['log'])
 
@@ -2317,21 +2354,55 @@ class SelfUpdate(unittest.TestCase):
         self.assertEqual(self.press(server, action='back')['screen'], 'welcome')
 
     def test_online_check_joins_wifi_before_discovering_a_release(self):
-        release = dict(version='0.17.0', image_url='https://release.example/installer.img',
-                       sums_url='https://release.example/PREBUILT-SHA256SUMS', tag='v0.17.0')
+        release = dict(version='0.17.0', assets='https://release.example/v0.17.0', sums='checksums')
         latest = mock.Mock(return_value=release)
         server = self.server(mock.Mock(side_effect=AssertionError('local import accessed')), online=False,
                              online_latest=latest)
+        server.probe.new_macos = lambda: None
         shown = self.press(server, action='online_update')
-        self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', 192))
+        self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', 45))
         latest.assert_not_called()
         with mock.patch.object(server, 'erhai_net', return_value=''):
             shown = self.press(server, action='wifi_connect', ssid='Home', psk='', proxy='')
         latest.assert_called_once_with()
         self.assertEqual((shown['screen'], shown['mode'], shown['target_version']),
-                         ('confirm', 'update-installer', '0.17.0'))
+                         ('confirm', 'update', '0.17.0'))
+        self.assertEqual(server.layout, server.probe.installed_layout())
+        self.assertEqual(server.target_release, release)
         self.assertEqual(shown['erase'], [])
         self.assertTrue(server.needs_network())
+
+    def test_online_compares_installed_system_and_preserves_local_import(self):
+        server = self.server(lambda: Release('0.17.0').target,
+                             online_latest=lambda: dict(version='0.18.0', assets='target', sums='checksums'))
+        server.esp['version']['version'] = '0.18.0'
+        self.assertNotIn('update', server.welcome()['modes'])
+        shown = self.press(server, action='online_update')
+        self.assertEqual(shown['update_check'], dict(state='up_to_date', version='0.18.0', detail=None))
+        shown = self.press(server, action='mode', value='update')
+        self.assertEqual(shown['screen'], 'welcome')
+        shown = self.press(server, action='check_update')
+        self.assertEqual((shown['mode'], shown['target_version']), ('update-installer', '0.17.0'))
+        self.assertFalse(server.needs_network())
+
+    def test_online_system_update_back_keeps_installer_version(self):
+        server = self.server(lambda: None,
+                             online_latest=lambda: dict(version='0.17.0', assets='target', sums='checksums'))
+        server.probe.new_macos = lambda: None
+        shown = self.press(server, action='online_update')
+        self.assertEqual((shown['mode'], shown['target_version']), ('update', '0.17.0'))
+        self.assertEqual(self.press(server, action='back')['screen'], 'welcome')
+        self.assertEqual(server.release['version'], '0.16.0')
+        self.assertEqual(server.esp['version']['version'], '0.16.0')
+
+    def test_online_incompatible_macos_stops_on_welcome(self):
+        server = self.server(lambda: None,
+                             online_latest=lambda: dict(version='0.17.0', assets='target', sums='checksums'))
+        server.probe.new_macos = lambda: {'place': 'new-system'}
+        shown = self.press(server, action='online_update')
+        self.assertEqual((shown['screen'], shown['update_check']['state']), ('welcome', 'error'))
+        self.assertIn('newer local installer', shown['update_check']['detail'])
+        self.assertIsNone(server.target_release)
 
     def test_online_failure_keeps_the_local_import_available(self):
         server = self.server(lambda: Release('0.17.0').target,

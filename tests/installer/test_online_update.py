@@ -1,166 +1,161 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Compatibility checks and archive preservation for tablet-side adaptation."""
+"""System release discovery retains the installer and refuses incompatible metadata."""
+import copy
 import hashlib
+import io
 import json
-import lzma
 from pathlib import Path
-import stat
 import sys
-import tempfile
 import unittest
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/installer'))
 import online_update as update
 
 
-def record(data, mode=stat.S_IFREG | 0o755, ino=1, links=1):
-    return ([ino, mode, 7, 12, links, 1234, len(data), 0, 0, 0, 0, 0, 0], data)
-
-
-BASE = b'def identify(table):\n    return "stock"\n\n' + b'# context\n' * 8 + b'UNRELATED = 1\n'
-
-
-class Adaptation(unittest.TestCase):
+class SystemReleases(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.dir = Path(temporary.name)
-        self.sums = {'erhai-prebuilt-' + n + '.tar.zst': '0' * 64
-                     for n in ('boot', 'host-tools', 'kernel', 'userland')}
-        self.old = self.fixture('1.0.0')
-        self.new = self.fixture('1.1.0')
-        self.root = self.dir / 'running'
-        self.materialize(self.old, self.root)
-        for name in update.PATCHED:
-            (self.root / name).write_bytes(BASE.replace(b'"stock"', b'"selected model"'))
-        for name in update.ADDED:
-            (self.root / name).write_bytes(b'LOCAL = True\n')
-        (self.root / update.UI).write_bytes(b'custom touch interface')
-        self.reference = self.pack('reference', self.old)
-        self.staged = self.pack('staged', self.new)
+        self.base = update.UPSTREAM + 'v1.0.1'
+        self.entry = dict(tag_name='v1.0.1', assets=[dict(name=name, browser_download_url=self.base + '/' + name)
+                                                  for name in sorted(update.REQUIRED)])
+        self.manifest = dict(format=1, version='1.0.1', archives={
+            role: dict(filename=name, sha256=hashlib.sha256(name.encode()).hexdigest())
+            for role, name in update.ARCHIVES.items()})
+        self.responses = {update.RELEASES_API: json.dumps([self.entry]).encode()}
+        for name in ('apple.lock.toml', 'kernel-build.lock.toml'):
+            self.responses[update.RAW + 'v1.0.1/pins/' + name] = (REPO / 'pins' / name).read_bytes()
+        self.seal()
+        self.asked = []
 
-    def fixture(self, version):
-        files = {name: record(BASE) for name in set(update.PATCHED + update.INTERFACES + update.UNCHANGED)}
-        files.update({
-            update.SOURCE + 'VERSION': record((version + '\n').encode()),
-            update.SOURCE + 'pins/apple.lock.toml': record(('version = "' + version + '"\n').encode()),
-            update.UI: record(b'stock UI'),
-            'bin/erhai-installer-ui': record(b'../opt/erhai/ui/erhai-installer-ui', stat.S_IFLNK | 0o777),
-            'etc/resolv.conf': record(b'/run/resolv.conf', stat.S_IFLNK | 0o777),
-            'bin/tool': record(b'program', ino=100, links=2),
-            'bin/tool-alias': record(b'', ino=100, links=2),
-            'opt/erhai/prebuilt.sha256': record(''.join(f'{v}  {k}\n' for k, v in self.sums.items()).encode()),
-            update.META: record(json.dumps(dict(version=version, url=update.UPSTREAM + f'v{version}/installer.img',
-                kernel_release='linux-' + version, kernel_sha256=hashlib.sha256(('kernel-' + version).encode()).hexdigest(),
-                dtb_sha256=hashlib.sha256(('dtb-' + version).encode()).hexdigest())).encode()),
-            update.RELEASE: record(json.dumps(dict(version=version, assets=update.UPSTREAM + 'v' + version)).encode()),
-        })
-        return files
+    def seal(self):
+        data = json.dumps(self.manifest).encode()
+        self.responses[self.base + '/prebuilt-manifest.json'] = data
+        self.sums = ''.join(record['sha256'] + '  ' + record['filename'] + '\n'
+                            for record in self.manifest['archives'].values())
+        self.sums += hashlib.sha256(data).hexdigest() + '  prebuilt-manifest.json\n'
+        self.responses[self.base + '/PREBUILT-SHA256SUMS'] = self.sums.encode()
 
-    def pack(self, name, files):
-        path = self.dir / name
-        path.mkdir(exist_ok=True)
-        version = files[update.SOURCE + 'VERSION'][1].decode().strip()
-        (path / 'Image').write_bytes(('kernel-' + version).encode())
-        (path / 'erhai.dtb').write_bytes(('dtb-' + version).encode())
-        ram = lzma.compress(update.write_newc(files), check=lzma.CHECK_CRC32)
-        (path / 'initramfs.img').write_bytes(ram)
-        (path / 'cmdline').write_text('rdinit=/init erhai.installer=1 erhai.initrd_sha256=' + hashlib.sha256(ram).hexdigest() + '\n')
-        return path
+    def discover(self, entries=None):
+        if entries is not None:
+            self.responses[update.RELEASES_API] = json.dumps(entries).encode()
 
-    def materialize(self, entries, root):
-        for name, (fields, data) in entries.items():
-            if stat.S_ISREG(fields[1]):
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
+        def open_(request, timeout):
+            self.asked.append(request.full_url)
+            self.assertEqual(timeout, 15)
+            return io.BytesIO(self.responses[request.full_url])
+        with mock.patch.object(update.urllib.request, 'urlopen', side_effect=open_):
+            return update.latest_release()
 
-    def adapt(self, version='1.1.0'):
-        update.adapt(self.reference, self.staged, version, self.root, self.sums)
+    def future(self, files=()):
+        self.base = update.UPSTREAM + 'v1.0.2'
+        self.responses = {key.replace('v1.0.1', 'v1.0.2'): value.replace(b'v1.0.1', b'v1.0.2')
+                          for key, value in self.responses.items()}
+        self.manifest['version'] = '1.0.2'
+        self.seal()
+        self.compare_url = update.RELEASES_API.rsplit('/', 1)[0] + '/compare/v1.0.1...v1.0.2'
+        self.comparison = dict(status='ahead', total_commits=1, files=list(files), commits=[dict(sha='a' * 40)])
+        self.responses[self.compare_url] = json.dumps(self.comparison).encode()
 
-    def fails_unchanged(self, pattern):
-        old = {name: (self.staged / name).read_bytes() for name in ('Image', 'erhai.dtb', 'initramfs.img', 'cmdline')}
-        with self.assertRaisesRegex(ValueError, pattern):
-            self.adapt()
-        self.assertEqual(old, {name: (self.staged / name).read_bytes() for name in old})
+    def test_newer_compatible_system_uses_one_compare_and_returns_revision(self):
+        self.future([dict(filename='drivers/soc/gpu/driver.cpp')])
+        result = self.discover()
+        self.assertEqual((result['version'], result['revision']), ('1.0.2', 'a' * 12))
+        self.assertEqual(self.asked.count(self.compare_url), 1)
 
-    def test_two_versions_keep_local_changes_and_upstream_inputs(self):
-        main = update.PATCHED[0]
-        self.new[main] = record(BASE.replace(b'UNRELATED = 1', b'UNRELATED = 2'))
-        self.pack('staged', self.new)
-        self.adapt()
-        made, meta, words = update.unpack(self.staged)
-        self.assertIn('retain_initrd', words)
-        self.assertEqual(meta['cmdline'], 'rdinit=/init erhai.installer=1 retain_initrd')
-        self.assertEqual(made[main][1], BASE.replace(b'"stock"', b'"selected model"').replace(b'UNRELATED = 1', b'UNRELATED = 2'))
-        self.assertEqual(made[update.UI][1], b'custom touch interface')
-        self.assertEqual(made[update.SOURCE + 'pins/apple.lock.toml'][1], self.new[update.SOURCE + 'pins/apple.lock.toml'][1])
-        self.materialize(made, self.root)
-        self.reference = self.pack('reference2', self.new)
-        next_files = self.fixture('1.2.0')
-        next_files[main] = record(BASE.replace(b'UNRELATED = 1', b'UNRELATED = 3'))
-        self.staged = self.pack('staged2', next_files)
-        self.adapt('1.2.0')
-        final, _, _ = update.unpack(self.staged)
-        self.assertEqual(final[main][1].count(b'selected model'), 1)
-        self.assertIn(b'UNRELATED = 3', final[main][1])
-        self.assertEqual(final[update.ADDED[1]][1], b'LOCAL = True\n')
+    def test_assembly_file_changes_and_renames_require_installer_update(self):
+        paths = [*update.ASSEMBLY_FILES, 'boards/erhai/modules.toml', 'boot/adt/erhai.py',
+                 'boards/erhai/status-profile.json5', 'tools/build-support/normalize-bluetooth-codeless.py',
+                 'drivers/soc/usb/host/tooling/k27/xhci-abi.py', 'image/macos_release.py']
+        for path in paths:
+            for field in ('filename', 'previous_filename'):
+                with self.subTest(path=path, field=field):
+                    self.future([{field: path}])
+                    with self.assertRaisesRegex(ValueError, 'changes .*update the local installer'):
+                        self.discover()
 
-    def test_archive_retains_modes_owners_links_and_symlinks(self):
-        self.adapt()
-        files, _, _ = update.unpack(self.staged)
-        for name in ('init', 'bin/erhai-installer-ui', 'etc/resolv.conf', 'bin/tool', 'bin/tool-alias'):
-            fields, data = files[name]
-            old_fields, old_data = self.new[name]
-            self.assertEqual(data, old_data)
-            self.assertEqual(fields[:6] + fields[7:11] + fields[12:], old_fields[:6] + old_fields[7:11] + old_fields[12:])
-        self.assertEqual(files[update.PATCHED[0]][0][1], stat.S_IFREG | 0o755)
+    def test_truncated_or_non_ahead_comparison_and_invalid_revision_are_rejected(self):
+        for change in (dict(files=[dict(filename='CHANGELOG.md')] * 300), dict(status='diverged'),
+                       dict(files=None), dict(total_commits=251), dict(commits=[]), dict(commits=[dict(sha='short')])):
+            with self.subTest(change=change):
+                self.future()
+                self.comparison.update(change)
+                self.responses[self.compare_url] = json.dumps(self.comparison).encode()
+                with self.assertRaises(ValueError):
+                    self.discover()
 
-    def test_changed_helper_signature_outside_patch_is_refused(self):
-        self.new[update.INTERFACES[0]] = record(BASE.replace(b'identify(table)', b'identify(table, required)'))
-        self.pack('staged', self.new)
-        self.fails_unchanged('interface changed')
+    def test_returns_verified_system_assets_without_fetching_installer(self):
+        self.assertEqual(self.discover(), dict(version='1.0.1', assets=self.base, sums=self.sums))
+        self.assertEqual(len(self.asked), 5)
+        self.assertFalse(any(url.endswith('installer.img') for url in self.asked))
 
-    def test_changed_ui_protocol_is_refused(self):
-        self.new[update.INSTALLER + 'setup_server.py'] = record(BASE + b'PROTOCOL = "new"\n')
-        self.pack('staged', self.new)
-        self.fails_unchanged('contract changed')
+    def test_only_complete_official_stable_releases(self):
+        draft, preview, incomplete, foreign = [copy.deepcopy(self.entry) for _ in range(4)]
+        draft.update(tag_name='v3.0.0', draft=True)
+        preview.update(tag_name='v2.0.0', prerelease=True)
+        incomplete['assets'].pop()
+        foreign['assets'][0]['browser_download_url'] = 'https://example.org/asset'
+        self.assertIsNone(self.discover([draft, preview, incomplete, foreign]))
+        self.assertEqual(len(self.asked), 1)
 
-    def test_changed_patch_anchor_is_refused(self):
-        self.new[update.PATCHED[0]] = record(BASE.replace(b'"stock"', b'"other"'))
-        self.pack('staged', self.new)
-        self.fails_unchanged('needs local adaptation')
+    def test_newest_complete_stable_release_is_selected(self):
+        older = copy.deepcopy(self.entry)
+        older['tag_name'] = 'v1.0.0'
+        for asset in older['assets']:
+            asset['browser_download_url'] = asset['browser_download_url'].replace('v1.0.1', 'v1.0.0')
+        self.assertEqual(self.discover([older, self.entry])['version'], '1.0.1')
 
-    def test_hard_linked_replacement_is_refused(self):
-        self.new[update.PATCHED[0]][0][4] = 2
-        self.pack('staged', self.new)
-        self.fails_unchanged('hard-linked')
+    def test_damaged_manifest_is_rejected(self):
+        self.responses[self.base + '/prebuilt-manifest.json'] += b' '
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            self.discover()
 
-    def test_reference_and_embedded_checksums_are_checked(self):
-        self.sums[next(iter(self.sums))] = '1' * 64
-        self.fails_unchanged('checksums differ')
-        self.sums[next(iter(self.sums))] = '0' * 64
-        (self.root / (update.SOURCE + 'VERSION')).write_text('0.9.0\n')
-        self.fails_unchanged('reference does not match')
+    def test_changed_manifest_format_or_version_is_rejected(self):
+        for key, value in (('format', 2), ('version', '1.0.0')):
+            with self.subTest(key=key):
+                original = self.manifest[key]
+                self.manifest[key] = value
+                self.seal()
+                with self.assertRaisesRegex(ValueError, 'Unsupported'):
+                    self.discover()
+                self.manifest[key] = original
 
-    def test_boot_arguments_and_declared_version_are_checked(self):
-        path = self.staged / 'cmdline'
-        path.write_text(path.read_text().replace('rdinit=/init', 'rdinit=/another-init'))
-        self.fails_unchanged('boot command changed')
-        self.pack('staged', self.new)
-        fields, data = self.new[update.RELEASE]
-        self.new[update.RELEASE] = (fields, data.replace(b'1.1.0', b'1.9.0'))
-        self.pack('staged', self.new)
-        self.fails_unchanged('release metadata differs')
+    def test_manifest_archive_name_or_digest_must_match_sums(self):
+        original = self.manifest['archives']['boot'].copy()
+        for key, value in (('filename', '../other.tar.zst'), ('sha256', 'f' * 64)):
+            with self.subTest(key=key):
+                self.manifest['archives']['boot'] = dict(original, **{key: value})
+                data = json.dumps(self.manifest).encode()
+                self.responses[self.base + '/prebuilt-manifest.json'] = data
+                # Retain the archive sums while authenticating the modified manifest.
+                lines = self.sums.splitlines()
+                lines[-1] = hashlib.sha256(data).hexdigest() + '  prebuilt-manifest.json'
+                self.responses[self.base + '/PREBUILT-SHA256SUMS'] = ('\n'.join(lines) + '\n').encode()
+                with self.assertRaisesRegex(ValueError, 'differs from checksums'):
+                    self.discover()
 
-    def test_corrupt_archive_or_wrong_metadata_is_refused(self):
-        (self.staged / 'Image').write_bytes(b'wrong kernel')
-        self.fails_unchanged('metadata differs')
-        self.pack('staged', self.new)
-        (self.staged / 'initramfs.img').write_bytes(b'wrong archive')
-        self.fails_unchanged('ramdisk checksum differs')
+    def test_missing_or_duplicate_checksums_are_rejected(self):
+        for sums in (self.sums.split('\n', 1)[1], self.sums + self.sums.splitlines()[0] + '\n'):
+            self.responses[self.base + '/PREBUILT-SHA256SUMS'] = sums.encode()
+            with self.assertRaises(ValueError):
+                self.discover()
+
+    def test_changed_apple_or_build_pins_require_local_installer_update(self):
+        for name in ('apple.lock.toml', 'kernel-build.lock.toml'):
+            with self.subTest(name=name):
+                url = update.RAW + 'v1.0.1/pins/' + name
+                saved = self.responses[url]
+                self.responses[url] = b'changed = true\n'
+                with self.assertRaisesRegex(ValueError, name + '; update the local installer'):
+                    self.discover()
+                self.responses[url] = saved
+
+    def test_toml_line_endings_do_not_change_compatibility(self):
+        for name in ('apple.lock.toml', 'kernel-build.lock.toml'):
+            url = update.RAW + 'v1.0.1/pins/' + name
+            self.responses[url] = self.responses[url].replace(b'\r\n', b'\n')
+        self.assertEqual(self.discover()['version'], '1.0.1')
 
 
 if __name__ == '__main__':

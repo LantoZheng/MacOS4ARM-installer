@@ -259,6 +259,11 @@ class Server(tablet.Events):
             ['linux'] if probe.existing == 'linux' else [])
         version = (self.esp.get('version') or {}).get('version') if layout else None
         modes = probe.modes(self.esp)
+        installed_version = tablet.parse_version(version or '')
+        bundled_version = tablet.parse_version(self.release.get('version', ''))
+        if not self.stopped and 'update' in modes and installed_version and bundled_version and \
+                installed_version > bundled_version:
+            modes.remove('update')
         meminfo = probe.path('/proc/meminfo')
         ram = int(meminfo.read_text().split()[1]) * 1024 if meminfo.is_file() else 0
         disk = probe.table.sectors * 4096
@@ -303,12 +308,22 @@ class Server(tablet.Events):
         if self.checking is not threading.current_thread():   # the user has gone on
             return
         self.checking = None
-        own = self.release.get('version')
+        local = self.mode == 'check-local'
+        own = self.release.get('version') if local else (self.esp.get('version') or {}).get('version')
         if failure:
             self.show_check('error', detail=failure)
         elif latest and tablet.parse_version(latest['version']) > (tablet.parse_version(own) or ()):
             self.history = [self.welcome()]
-            self.mode, self.target_release = 'update-installer', latest
+            self.target_release = latest
+            if local:
+                self.mode = 'update-installer'
+            else:
+                if self.probe.new_macos() is not None:
+                    self.show_check('error', detail='This system needs a newer local installer for its macOS version')
+                    self.target_release = None
+                    return
+                self.mode, self.layout = 'update', self.probe.installed_layout()
+                self.change = None
             self.send(self.confirm())
         else:
             self.show_check('up_to_date', version=own)
@@ -351,10 +366,12 @@ class Server(tablet.Events):
         if self.mode == 'check-local' or (self.mode == 'update-installer' and
                                           self.target_release and 'image' in self.target_release):
             return 0
-        if self.mode in ('check-update', 'update-installer'):
-            return 2 * INSTALLER_DOWNLOAD_BYTES
+        if self.mode == 'check-update':
+            return self.probe.assembly()['update_bytes']()
+        if self.mode == 'update-installer':
+            return INSTALLER_DOWNLOAD_BYTES
         if self.mode == 'update' and not self.change:
-            return self.probe.assembly()['update_bytes']() + (0 if self.esp.get('environment') else INSTALLER_DOWNLOAD_BYTES)
+            return self.probe.assembly()['update_bytes']()
         return NOMINAL_BYTES['download']
 
     def wifi(self, networks=None, connecting=None, error=None):
@@ -501,7 +518,9 @@ class Server(tablet.Events):
         installer = getattr(self, 'installer', None)
         if installer is None or not installer.has_esp():
             return None
-        # A rejected installer must leave even the ESP log and FAT untouched.
+        # A rejected download leaves the ESP log and FAT untouched.
+        if self.mode == 'update' and 'version' not in getattr(installer, 'outputs', {}):
+            return None
         if self.mode == 'update-installer' and not getattr(installer, 'environment', None):
             return None
         state = getattr(installer, 'state', None) or {}
@@ -628,6 +647,11 @@ class Server(tablet.Events):
             if self.mode in ('install', 'reinstall-macos'):
                 self.send(self.layouts())
             elif self.mode == 'update':
+                current = tablet.parse_version((self.esp.get('version') or {}).get('version', ''))
+                bundled = tablet.parse_version(self.release.get('version', ''))
+                if current and bundled and current > bundled:
+                    self.send(self.welcome())
+                    return
                 self.change = self.probe.new_macos()
                 self.layout = self.probe.installed_layout()
                 self.send(self.wifi(networks=self.scan()) if not self.online() else self.confirm())

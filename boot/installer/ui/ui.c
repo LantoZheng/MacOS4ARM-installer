@@ -39,7 +39,7 @@ enum {
     S_ACCOUNT, S_USER, S_REPEAT, S_DEFAULT, S_PUBLIC, S_RESERVED, S_BAD_USER, S_BAD_PASSWORD,
     S_WIFI_NEED, S_SCAN, S_NO_NETWORKS, S_OPEN, S_NETWORK, S_PICK_NETWORK, S_PASSWORD, S_SHOW, S_HIDE,
     S_PROXY, S_PROXY_HINT, S_CONNECT, S_CONNECTING, S_ERR_AUTH, S_ERR_DHCP, S_ERR_DNS, S_ERR_PROXY, S_ERR_TIMEOUT,
-    S_CONFIRM_TITLE, S_CONFIRM_RESTORE, S_CONFIRM_INSTALLER, S_ERASE, S_KEEP,
+    S_CONFIRM_TITLE, S_CONFIRM_RESTORE, S_CONFIRM_INSTALLER, S_CONFIRM_UPDATE, S_ERASE, S_KEEP,
     S_SIZES, S_CHANGE, S_LINUX_LATER, S_MINUTES, S_HOLD, S_STARTING, S_INSTALLING, S_UPDATING, S_RESTORING, S_ETA_MIN,
     S_CHANGE_NETWORK, S_STOPPING_DOWNLOAD,
     S_ETA_LESS, S_CHARGER, S_DONE, S_RESTORED, S_DONE_INSTALLER, S_INSTALLER_REBOOT_NOTE, S_REBOOT, S_REBOOT_ANDROID,
@@ -74,7 +74,7 @@ static const char *const STR[S_COUNT][2] = {
     [S_MAINTAIN] = { "安装与更新", "Install and update" },
     [S_INSTALLED] = { "已安装 %s · %s", "Installed %s · %s" },
     [S_UNFINISHED] = { "上次没有装完 · %s", "Not finished last time · %s" },
-    [S_THIS_RELEASE] = { "本版 %s · macOS %s", "This release %s · macOS %s" },
+    [S_THIS_RELEASE] = { "安装器 %s · 内置 macOS %s", "Installer %s · Bundled macOS %s" },
     [S_LAYOUT_TITLE] = { "选择布局", "Choose a layout" },
     [S_RESIZE] = { "调整大小", "Adjust sizes" },
     [S_RESIZE_TITLE] = { "分配空间", "Divide the storage" },
@@ -115,6 +115,7 @@ static const char *const STR[S_COUNT][2] = {
                     "Joined, but this network provides no DNS. Choose another network, or enter an HTTP proxy by its IP address." },
     [S_ERR_PROXY] = { "连不上这个 HTTP 代理，请检查地址和端口。", "Cannot reach this HTTP proxy. Check its address and port." },
     [S_ERR_TIMEOUT] = { "连接超时。", "The connection timed out." },
+    [S_CONFIRM_UPDATE] = { "更新系统到 %s", "Update system to %s" },
     [S_CONFIRM_TITLE] = { "确认安装", "Confirm installation" },
     [S_CONFIRM_RESTORE] = { "确认恢复 Android", "Confirm restoring Android" },
     [S_CONFIRM_INSTALLER] = { "更新安装环境到 %s", "Update installer to %s" },
@@ -1302,6 +1303,9 @@ static void build_confirm(const cJSON *m)
         snprintf(a, sizeof a, T(S_CONFIRM_INSTALLER), jstr(m, "target_version") ? jstr(m, "target_version") : "");
         text(card, a, F96, C_FG, 0);
         text(card, T(S_LOCAL_PACKAGE), F44, C_MUTED, 1708);
+    } else if (mode_is(m, "update") && jstr(m, "target_version")) {
+        snprintf(a, sizeof a, T(S_CONFIRM_UPDATE), jstr(m, "target_version"));
+        text(card, a, F96, C_FG, 0);
     } else {
         text(card, T(mode_is(m, "restore-android") ? S_CONFIRM_RESTORE : S_CONFIRM_TITLE), F96, C_FG, 0);
     }

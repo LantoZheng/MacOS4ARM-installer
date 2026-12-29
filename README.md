@@ -151,7 +151,7 @@
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 均可，无需 Linux 主机；一根 USB-C 数据线
 - 可以上网的 Wi‑Fi：平板从 Apple 服务器下载约 13 GiB 系统文件
 - 充电器；电量低于 30% 且未接充电器时不能开始，完整要求见[准备](docs/INSTALL.md#准备)
-- 首次启动用本地源码构建的 `installer.img`；以后兼容的上游正式版可在平板内适配更新，见[构建文档](docs/BUILD.md#本地安装环境与更新包)
+- 首次启动用本地源码构建的 `installer.img`；兼容的上游正式版可在平板上只更新系统及匹配的启动文件，定制安装环境只通过签名本地包更新，见[构建文档](docs/BUILD.md#本地安装环境与更新包)
 
 > 安装将**清除平板上的全部数据**（Android、Linux、macOS），请提前备份。[在平板上更新](docs/INSTALL.md#升级)保留 macOS 上的文件和设置。
 

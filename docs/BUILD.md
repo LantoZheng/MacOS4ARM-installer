@@ -285,7 +285,7 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 ### 本地安装环境与更新包
 
-首次启动仍需从本地源码构建定制安装器。以后可在平板检查新版上游正式发布，用对应版本的原始安装器和校验清单验证，再把本地适配应用到新版环境。源码接口或启动约定不兼容时会拒绝并保留当前环境。macOS 升级使用该正式版自己的 pins 和预构建校验清单。
+首次启动需要从本地源码构建定制安装器。之后平板直接从上游正式版获取系统归档和校验清单，不下载官方安装器镜像。系统归档须匹配预构建清单，官方 Apple 内核构建锁须与当前环境一致；预检完成后才更新系统及配套启动文件。定制安装环境只从签名本地包更新。上游锁定项不兼容时，设备写入前会停止。
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -293,9 +293,9 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
   --prebuilt-sums /path/to/archive-sums
 ```
 
-首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。确认的型号会与磁盘 GUID 一起保存在 ESP。在线更新只有通过兼容性检查后才会写入并读回新的定制环境，再切换启动菜单。系统安装仍需联网下载上游锁定的预构建包。
+首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。确认的型号与磁盘 GUID 一起保存在 ESP。系统在线更新保留这份安装环境，通过预检后更新系统启动载荷及需要变化的启动组件。平板从上游正式版下载并校验系统预构建包。
 
-若上游改动不兼容，可在本地适配后重新构建，再用原始发布校验清单（含上游 `installer.img` 条目）制作签名的离线升级包：
+新版本的安装器通过本地源码重新构建，再使用与该系统版本匹配的发布校验清单制作签名包。该包只导入平板中的定制安装环境：
 
 ```sh
 python3 tools/installer-package --image /path/to/ram-installer/installer.img \

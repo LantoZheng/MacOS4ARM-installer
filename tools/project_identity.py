@@ -39,7 +39,7 @@ To upgrade, get the new release from the project URL and run tools/install updat
 
 
 def version():
-    return (ROOT / 'VERSION').read_text().strip()
+    return os.environ.get('ERHAI_SYSTEM_VERSION') or (ROOT / 'VERSION').read_text().strip()
 
 
 # git archive fills this in (.gitattributes export-subst), so a release's source archive knows its commit without .git.

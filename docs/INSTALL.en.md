@@ -148,7 +148,7 @@ If the welcome screen does not offer the stopped operation (it stopped right aft
 
 The environment `fastboot boot installer.img` starts offers the same options.
 
-"Check online" fetches a newer upstream stable installer and reapplies local changes in memory before enabling it. "Import local update" reads a signed package for offline use. See [Upgrade](#upgrade). Both appear after an installation has finished.
+"Check online" fetches compatible upstream system assets while retaining the local installer environment. "Import local update" reads a signed local installer package. See [Upgrade](#upgrade). Both appear after an installation has finished.
 
 ## Upgrade
 
@@ -158,26 +158,26 @@ The files and settings on macOS stay. How to update depends on the version the t
 
 | Case | What to do |
 | --- | --- |
-| Already running this custom installer | Choose "Check online" for a compatible upstream stable release, or import a signed local package from macOS |
-| No "Install and update" menu entry | Use `fastboot boot` from a computer once, then update on the tablet |
-| The new version changes the macOS version | Use either path above; updating macOS needs about 13 GiB of downloads. See [Changing the macOS version](#changing-the-macos-version) |
+| Already running this custom installer | "Check online" updates the system and matching boot files from a compatible stable release. Signed local packages update the installer environment |
+| No "Install and update" menu entry | Restore the custom installer environment before updating on the tablet |
+| The upstream release requires different Apple or build pins | Wait for a compatible local installer package. The current environment stops before writing to the device |
 
-A tablet not yet running this custom installer, or whose boot menu has no "Install and update", needs the computer once to boot the locally built image.
+Initial setup still uses the computer to boot a locally built image. Online system updates do not download or replace the installer image.
 
 Online update:
 
 1. Restart into "Install and update", tap "Check online" and join Wi‑Fi when prompted.
-2. For a newer compatible stable release, confirm "Update installer to N". The tablet downloads the current and target installer images and their original checksum lists, verifies both, then reapplies local changes in memory. An incompatible source interface or boot contract stops the update and keeps the current environment.
-3. After the environment update, restart into "Install and update" and choose "Update to N". The new release's prebuilt archives and Apple files still use their original checks. A change of macOS version downloads about 13 GiB of system files and requires additional free space. See [Changing the macOS version](#changing-the-macos-version).
+2. The tablet reads the official stable release checksum list and prebuilt manifest, verifies the four system archives and their SHA-256 digests, and checks that the Apple kernel build pins match the retained custom environment. A changed driver list or boot assembly contract, or an incomplete comparison against the installer baseline, requires an updated custom installer. These checks finish before any device write. The update does not download the official `installer.img`. An incompatible release stops and leaves the system and installer environment in place.
+3. Confirm "Update to N" to assemble and update the system and its matching boot files. The custom installer environment and boot-menu configuration remain in place. `boot_a` changes only when the system requires different matching boot components. User data, Android data and the partition layout remain in place.
 
-Offline update: copy the signed `MacOS4ARM.zip` unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS. Do not extract or recompress it. Choose "Import local update", confirm "Update installer to N", restart and choose "Update to N" to upgrade the operating system. Compressed or encrypted ZIP members, unsupported macOS Data layouts and packages no newer than the running installer are rejected. When an upstream release exceeds the compatibility boundary, adapt and build locally, then import a signed package.
+To update the custom installer, copy a higher-version signed `MacOS4ARM.zip` unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS. Do not extract or recompress it. Choose "Import local update", confirm "Update installer to N", restart, then choose the system update. This package replaces only the custom installer environment. Compressed or encrypted ZIP members, unsupported macOS Data layouts and packages no newer than the running installer are rejected. The device is not written until compatibility checks pass.
 
-With the same macOS version, "Update to N" downloads only the one Apple file the kernel collection needs and this version's prebuilt archives, about 45 MiB together, and builds the new boot payload in memory:
+"Update to N" downloads the official prebuilt archives and Apple kernel file needed to assemble the system, verifies them, and builds the new boot payload in memory:
 
 | Item | On update |
 | --- | --- |
 | `BOOT.BIN`, `UniXNU.efi` on the ESP | The old ones are kept as `BOOT.PREV.BIN` and `UniXNU.prev.efi`, then the new ones are written |
-| `VERSION`, `Ext4Dxe.efi` and the installation environment on the ESP | Replaced |
+| `VERSION` and `Ext4Dxe.efi` on the ESP | Replaced. The custom installer environment stays at its current version |
 | `boot_a` | Unchanged when it equals the new version's; otherwise the new one is written and read back, and on failure the original `boot_a` and ESP files are restored. Either way it is marked as started successfully, as on a fresh installation |
 | Menu configuration, device identity, sensor calibration pack | Kept |
 | The macOS system with your files and settings, Android, Ubuntu, the partition layout | Not touched |
