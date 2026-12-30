@@ -1,4 +1,10 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+# MacOS4ARM Installer
+
+This repository maintains the tablet installer separately. macOS and its system assets still come from the [upstream project](https://github.com/yzddmr6/onepluspad-2pro-macos). The tablet can check for upstream system and signed installer updates independently, or import a signed ZIP from macOS. Installer releases will appear on this repository's [Releases page](https://github.com/LantoZheng/MacOS4ARM-installer/releases).
+
+The system baseline is in the root `VERSION`; the tablet installer has its own version in `tools/installer/INSTALLER_VERSION`. They are currently 1.0.1 and 1.0.2, respectively.
+
 <div align="center">
 
 # Native macOS on the OnePlus Pad 2 Pro
@@ -9,7 +15,7 @@ The OnePlus Pad 2 Pro runs macOS directly, with touch, a pressure-sensitive styl
 
 Not a virtual machine, a remote desktop or an emulator: the macOS kernel runs directly on the tablet's hardware.
 
-[![release](https://img.shields.io/github/v/release/yzddmr6/onepluspad-2pro-macos?include_prereleases&label=release&color=orange)](https://github.com/yzddmr6/onepluspad-2pro-macos/releases) ![macOS](https://img.shields.io/badge/macOS-27.3.1-lightgrey) [![license](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSES/)
+[![release](https://img.shields.io/github/v/release/yzddmr6/onepluspad-2pro-macos?include_prereleases&label=upstream&color=orange)](https://github.com/yzddmr6/onepluspad-2pro-macos/releases) ![macOS](https://img.shields.io/badge/macOS-27.3.1-lightgrey) [![license](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSES/)
 
 [Highlights](#highlights) · [Screenshots](#screenshots) · [Tech specs](#tech-specs) · [Status](#status) · [Install](#install) · [Articles](#articles) · [FAQ](#faq) · [How it works](#how-it-works) · [Sponsor](#sponsor) · [Changelog](CHANGELOG.en.md) · [中文](README.md)
 
@@ -151,7 +157,7 @@ The computer runs one command, and everything else happens on the tablet's touch
 - A computer with Google's [Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (`fastboot`), running Windows, macOS or Linux, with no Linux host required; a USB-C data cable
 - Wi‑Fi with internet access: the tablet downloads about 13 GiB of system files from Apple
 - A charger; installation does not start below 30% battery without one. Full requirements in [Preparation](docs/INSTALL.en.md#preparation)
-- A locally built `installer.img` for first boot; compatible upstream stable releases update the system and matching boot files on the tablet. The custom installer environment updates only from a signed local package. See [Building](docs/BUILD.en.md#local-installer-and-update-package)
+- A locally built `installer.img` for first boot; compatible upstream stable releases update the system and matching boot files on the tablet. The custom installer can update online from this repository or from a signed local package. See [Building](docs/BUILD.en.md#local-installer-and-update-package)
 
 > Installing **erases all data on the tablet** (Android, Linux and macOS). Back it up first. [Updating on the tablet](docs/INSTALL.en.md#upgrade) keeps the files and settings on macOS.
 
@@ -200,7 +206,7 @@ Demos and development updates are on Xiaohongshu (RED) as [yzddmr6](https://xhsl
 - [Will it erase my data, and can I go back to Android](docs/FAQ.en.md#will-it-erase-my-data-and-can-i-go-back-to-android) (erases all user data; "Restore Android" in "Install and update" goes back to stock Android)
 - [Why is there no system image to download](docs/FAQ.en.md#why-is-there-no-system-image-to-download) (the tablet downloads Apple's files itself during installation and assembles them on the device; the result contains Apple files and GPL/APSL-linked code and cannot be distributed; the Release provides the installation environment and prebuilt archives without Apple files)
 - [Can I use the App Store and iCloud](docs/FAQ.en.md#can-i-use-the-app-store-and-icloud) (App Store and core iCloud services work; Advanced Data Protection requiring Apple's security chip is unsupported)
-- [How to upgrade](docs/INSTALL.en.md#upgrade) (install compatible upstream system updates online, or import a signed local installer package from macOS; user files and settings stay)
+- [How to upgrade](docs/INSTALL.en.md#upgrade) (update upstream system and custom installer releases independently online, or import a signed installer package from macOS; user files and settings stay)
 - [How do I rescue a broken installation](docs/FAQ.en.md#how-do-i-rescue-a-broken-installation) (stock bootloader stays intact, so fastboot can always start the installer again, with automatic fallback and resume support)
 
 More answers are in the [FAQ](docs/FAQ.en.md). To report a problem, open an [issue](../../issues); to contribute, read [CONTRIBUTING](CONTRIBUTING.en.md); for security issues, see [SECURITY](SECURITY.en.md).

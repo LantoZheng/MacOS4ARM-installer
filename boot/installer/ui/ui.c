@@ -32,7 +32,7 @@
 
 enum {
     S_HEADER, S_FOOTER, S_HERO, S_PROJECT_VERSION, S_START, S_OTHER_LANG, S_THIS_TABLET, S_MODEL,
-    S_CHOOSE_MODEL, S_MODEL_NOTE, S_CHANGE_MODEL, S_LOCAL_PACKAGE, S_IMPORT, S_ONLINE_UPDATE, S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
+    S_CHOOSE_MODEL, S_MODEL_NOTE, S_CHANGE_MODEL, S_LOCAL_PACKAGE, S_IMPORT, S_ONLINE_UPDATE, S_ONLINE_INSTALLER, S_INSTALLER_PACKAGE, S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
     S_BATTERY, S_PLUGGED, S_UNFINISHED,
     S_MAINTAIN, S_INSTALLED, S_THIS_RELEASE, S_LAYOUT_TITLE, S_RESIZE,
     S_RESIZE_TITLE, S_RESIZE_NOTE, S_RANGE, S_REST, S_REGION, S_CONTINUE, S_BACK, S_WIFI_TITLE,
@@ -147,7 +147,9 @@ static const char *const STR[S_COUNT][2] = {
     [S_REBOOT_MENU] = { "重启", "Restart" },
     [S_REBOOT_IN] = { "%d 秒后自动重启", "Restarting in %d s" },
     [S_CHECK_UPDATE] = { "导入本地更新", "Import local update" },
-    [S_ONLINE_UPDATE] = { "在线检查更新", "Check online" },
+    [S_ONLINE_UPDATE] = { "在线更新系统", "Update system online" },
+    [S_ONLINE_INSTALLER] = { "在线更新安装器", "Update installer online" },
+    [S_INSTALLER_PACKAGE] = { "下载本仓库的签名安装器包，验证后更新安装环境。", "Download and verify this repository's signed installer package." },
     [S_CHECKING] = { "正在检查更新…", "Checking for updates…" },
     [S_UP_TO_DATE] = { "没有更新的安装环境 (%s)", "No newer installer (%s)" },
     [S_CHECK_ERR] = { "无法检查更新：%s", "Could not check for updates: %s" },
@@ -494,6 +496,7 @@ static void build_welcome(const cJSON *m)
     int saved = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(boot, "saved"));
     const cJSON *modes = cJSON_GetObjectItemCaseSensitive(m, "modes");
     const char *version = jstr(m, "version") ? jstr(m, "version") : "";
+    const char *installer_version = jstr(m, "installer_version") ? jstr(m, "installer_version") : version;
     const char *macos = jstr(m, "macos") ? jstr(m, "macos") : "";
 
     lv_obj_t *left = stack(root, LV_FLEX_FLOW_COLUMN, 28);
@@ -520,7 +523,7 @@ static void build_welcome(const cJSON *m)
         else
             snprintf(a, sizeof a, T(S_UNFINISHED), b);
         text(left, a, F44, C_MUTED, 0);
-        snprintf(a, sizeof a, T(S_THIS_RELEASE), version, macos);
+        snprintf(a, sizeof a, T(S_THIS_RELEASE), installer_version, macos);
         text(left, a, F44, C_MUTED, 0);
         box(left, 0, 0, 1, 40, -1, -1, 0, 0);
         const cJSON *it;
@@ -546,6 +549,8 @@ static void build_welcome(const cJSON *m)
         if (finished) {   /* an installation that stopped is carried on first */
             row = stack(left, LV_FLEX_FLOW_ROW, 32);
             button(row, 600, 130, T(S_ONLINE_UPDATE), 0, on_action, "online_update");
+            button(row, 720, 130, T(S_ONLINE_INSTALLER), 0, on_action, "online_installer");
+            row = stack(left, LV_FLEX_FLOW_ROW, 32);
             button(row, 600, 130, T(S_CHECK_UPDATE), 0, on_action, "check_update");
             text(left, T(S_LOCAL_PACKAGE), F44, C_MUTED, 1500);
         }
@@ -1302,7 +1307,7 @@ static void build_confirm(const cJSON *m)
     if (mode_is(m, "update-installer")) {
         snprintf(a, sizeof a, T(S_CONFIRM_INSTALLER), jstr(m, "target_version") ? jstr(m, "target_version") : "");
         text(card, a, F96, C_FG, 0);
-        text(card, T(S_LOCAL_PACKAGE), F44, C_MUTED, 1708);
+        text(card, T(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "installer_online")) ? S_INSTALLER_PACKAGE : S_LOCAL_PACKAGE), F44, C_MUTED, 1708);
     } else if (mode_is(m, "update") && jstr(m, "target_version")) {
         snprintf(a, sizeof a, T(S_CONFIRM_UPDATE), jstr(m, "target_version"));
         text(card, a, F96, C_FG, 0);

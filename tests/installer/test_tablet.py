@@ -1164,16 +1164,16 @@ class TabletFlows(unittest.TestCase):
         t, _ = self.install('android-macos')
         store = t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}'
         version = store / 'EFI/DARWIN/VERSION'
-        version.write_text(json.dumps(dict(json.loads(version.read_text()), version='1.0.0')))
+        version.write_text(json.dumps(dict(json.loads(version.read_text()), version='1.0.1')))
         before = self.esp_files(t)
         app = self.installer(t, 'update')
-        app.target_release = dict(version='1.0.1', assets='https://release.example/v1.0.1', sums='verified sums', revision='abcdef123456')
+        app.target_release = dict(version='1.0.2', assets='https://release.example/v1.0.2', sums='verified sums', revision='abcdef123456')
         t.events.clear()
         self.run_installer(app)
-        self.assertEqual(t.assembly.online[:2], ('https://release.example/v1.0.1', 'verified sums'))
-        self.assertTrue(t.assembly.online[2].endswith(' 1.0.1 (abcdef123456)'))
+        self.assertEqual(t.assembly.online[:2], ('https://release.example/v1.0.2', 'verified sums'))
+        self.assertTrue(t.assembly.online[2].endswith(' 1.0.2 (abcdef123456)'))
         self.assertNotIn('ERHAI_SYSTEM_VERSION', os.environ)
-        self.assertEqual(json.loads(version.read_text())['version'], '1.0.1')
+        self.assertEqual(json.loads(version.read_text())['version'], '1.0.2')
         files = self.esp_files(t)
         for name in [main.MENU, tablet.MODEL, *(f'{OWN_DIR}/{name}' for name in tablet.ENV)]:
             self.assertEqual(before[name], files[name])
@@ -1502,7 +1502,7 @@ class Protocol(unittest.TestCase):
 
     SCREENS = {
         'model': {'models': list},
-        'welcome': {'device': dict, 'version': (str, type(None)), 'macos': (str, type(None)),
+        'welcome': {'device': dict, 'version': (str, type(None)), 'installer_version': (str, type(None)), 'macos': (str, type(None)),
                     'installed': (dict, type(None)), 'modes': list, 'change': (dict, type(None)),
                     'update_check': (dict, type(None))},
         'layouts': {'disk_gb': int, 'options': list, 'selected': str, 'region': str, 'regions': list},
@@ -1510,7 +1510,7 @@ class Protocol(unittest.TestCase):
         'wifi': {'networks': list, 'connecting': (str, type(None)), 'error': (str, type(None)),
                  'download_mib': int},
         'confirm': {'mode': str, 'erase': list, 'keep': list, 'sizes': list, 'minutes': int, 'reserved': list,
-                    'change': (dict, type(None)), 'target_version': (str, type(None))},
+                    'change': (dict, type(None)), 'target_version': (str, type(None)), 'installer_online': bool},
         'progress': {'mode': str, 'percent': int, 'eta_s': (int, type(None)), 'steps': list,
                      'battery': (int, type(None)), 'charging': bool},
         'done': {'mode': str, 'reboot_in': int, 'reserved': list, 'unmarked': bool},
@@ -2171,7 +2171,7 @@ class SelfUpdate(unittest.TestCase):
 
     # The interface.
 
-    def server(self, latest, online=True, directory=OWN_DIR, t=None, online_latest=None):
+    def server(self, latest, online=True, directory=OWN_DIR, t=None, online_latest=None, installer_latest=None):
         t = t or self.tablet(directory)
         self.sent = []
         self.state = self.dir / 'net-state'
@@ -2183,7 +2183,7 @@ class SelfUpdate(unittest.TestCase):
         server = setup.Server(
             lambda line: self.sent.append(protocol.check(line)), net=str(net), release=dict(version='0.16.0', macos='27.3'),
             installer_options=dict(shell=shell, fastboot=RecordingFastboot(shell, CFG['disk']), work=self.dir / 'server'),
-            reboot=lambda action: None, mark=lambda: None, latest_release=online_latest or (lambda: None), local_release=latest)
+            reboot=lambda action: None, mark=lambda: None, latest_release=online_latest or (lambda: None), local_release=latest, latest_installer=installer_latest or (lambda: None))
         with contextlib.redirect_stdout(self.log):
             server.start()
         return server
@@ -2384,6 +2384,41 @@ class SelfUpdate(unittest.TestCase):
         shown = self.press(server, action='check_update')
         self.assertEqual((shown['mode'], shown['target_version']), ('update-installer', '0.17.0'))
         self.assertFalse(server.needs_network())
+
+    def test_online_installer_uses_independent_version_and_confirmation(self):
+        target = dict(version='1.0.3', url='https://release.example/MacOS4ARM.zip', size=1000)
+        discover = mock.Mock(return_value=target)
+        server = self.server(lambda: None, installer_latest=discover)
+        server.release['installer_version'] = '1.0.2'
+        shown = self.press(server, action='online_installer')
+        self.assertEqual((shown['mode'], shown['target_version']), ('update-installer', '1.0.3'))
+        self.assertTrue(shown['installer_online'])
+        self.assertTrue(server.needs_network())
+        self.assertEqual(server.download_bytes(), 1000)
+        self.assertIsNone(server.worker)
+        self.assertEqual(self.press(server, action='back')['screen'], 'welcome')
+        discover.return_value = dict(target, version='1.0.2')
+        shown = self.press(server, action='online_installer')
+        self.assertEqual(shown['update_check']['state'], 'up_to_date')
+        self.assertEqual(shown['update_check']['version'], '1.0.2')
+
+    def test_online_installer_waits_for_wifi_then_checks(self):
+        discover = mock.Mock(return_value=dict(version='0.17.0', url='target', size=1000))
+        server = self.server(lambda: None, online=False, installer_latest=discover)
+        shown = self.press(server, action='online_installer')
+        self.assertEqual(shown['screen'], 'wifi')
+        discover.assert_not_called()
+        self.state.write_text('{"state":"COMPLETED","ip":"10.0.0.2"}')
+        finished = threading.Event()
+        original = server.send
+        def sent(message, **options):
+            original(message, **options)
+            if message.get('screen') == 'confirm':
+                finished.set()
+        server.send = sent
+        server.check_for_update()
+        self.assertTrue(finished.wait(10))
+        self.assertEqual(self.sent[-1]['mode'], 'update-installer')
 
     def test_online_system_update_back_keeps_installer_version(self):
         server = self.server(lambda: None,

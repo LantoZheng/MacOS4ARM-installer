@@ -159,13 +159,14 @@ class Progress:
 
 class Server(tablet.Events):
     def __init__(self, send, installer=tablet.TabletInstaller, net='erhai-net', release=None, reboot=None,
-                 installer_options=None, mark=None, latest_release=None, local_release=None):
+                 installer_options=None, mark=None, latest_release=None, local_release=None, latest_installer=None):
         self.send_line = send
         self.make = installer
         self.options = dict(installer_options or {})
         self.net = net
         self.release = release or {}
         self.reboot_command = reboot or (lambda action: subprocess.run(['sh', '-c', f'sync; {action} -f']))
+        self.latest_installer = latest_installer or tablet.latest_installer
         self.latest_release = latest_release or tablet.latest_release
         self.local_release = local_release or (lambda: self.probe.local_release())
         self.log = Log()
@@ -276,7 +277,7 @@ class Server(tablet.Events):
             if saved and installed['boot']:
                 installed['boot']['saved'] = True
         return dict(screen='welcome', device=device, version=self.release.get('version'),
-                    macos=self.release.get('macos'),
+                    macos=self.release.get('macos'), installer_version=self.release.get('installer_version', self.release.get('version')),
                     installed=installed, modes=modes,
                     change=probe.macos_change(self.esp['version'])[1] if 'update' in modes and
                     self.esp['version'].get('macos') != self.release.get('macos') else None,
@@ -290,7 +291,8 @@ class Server(tablet.Events):
 
     def check_for_update(self):
         self.show_check('checking')
-        source = self.local_release if self.mode == 'check-local' else self.latest_release
+        source = {'check-local': self.local_release, 'check-installer': self.latest_installer,
+                  'check-update': self.latest_release}[self.mode]
         self.checking = threading.Thread(target=self.find_release, args=(source,), daemon=True)
         self.checking.start()
 
@@ -308,8 +310,8 @@ class Server(tablet.Events):
         if self.checking is not threading.current_thread():   # the user has gone on
             return
         self.checking = None
-        local = self.mode == 'check-local'
-        own = self.release.get('version') if local else (self.esp.get('version') or {}).get('version')
+        local = self.mode in ('check-local', 'check-installer')
+        own = self.release.get('installer_version', self.release.get('version')) if local else (self.esp.get('version') or {}).get('version')
         if failure:
             self.show_check('error', detail=failure)
         elif latest and tablet.parse_version(latest['version']) > (tablet.parse_version(own) or ()):
@@ -366,10 +368,12 @@ class Server(tablet.Events):
         if self.mode == 'check-local' or (self.mode == 'update-installer' and
                                           self.target_release and 'image' in self.target_release):
             return 0
+        if self.mode == 'check-installer':
+            return INSTALLER_DOWNLOAD_BYTES
         if self.mode == 'check-update':
             return self.probe.assembly()['update_bytes']()
         if self.mode == 'update-installer':
-            return INSTALLER_DOWNLOAD_BYTES
+            return (self.target_release or {}).get('size', INSTALLER_DOWNLOAD_BYTES)
         if self.mode == 'update' and not self.change:
             return self.probe.assembly()['update_bytes']()
         return NOMINAL_BYTES['download']
@@ -429,7 +433,7 @@ class Server(tablet.Events):
                 return
         # Back from the next screen shows the list, not the connection that has finished.
         self.history[-1] = self.wifi()
-        if self.mode == 'check-update':
+        if self.mode in ('check-update', 'check-installer'):
             self.check_for_update()
             return
         self.send(self.confirm())
@@ -472,7 +476,8 @@ class Server(tablet.Events):
         seconds = sum(progress.total[n] / nominal_rate(n) for n in progress.steps)
         return dict(screen='confirm', mode=self.mode, erase=erase, keep=keep, sizes=sizes, minutes=max(1, round(seconds / 60)),
                     reserved=self.reserved(layout), change=self.shown_change(),
-                    target_version=self.target_release['version'] if self.target_release else None)
+                    target_version=self.target_release['version'] if self.target_release else None,
+                    installer_online=self.mode == 'update-installer' and 'url' in (self.target_release or {}))
 
     def shown_change(self):
         return self.change and {key: self.change[key] for key in ('from', 'to', 'gib')}
@@ -631,9 +636,10 @@ class Server(tablet.Events):
                 if self.esp.get('default') != target:
                     raise RuntimeError('Could not verify the default system on the ESP')
                 self.send(self.welcome(saved=True))
-        elif kind in ('check_update', 'online_update') and screen == 'welcome' and \
+        elif kind in ('check_update', 'online_update', 'online_installer') and screen == 'welcome' and \
                 (self.current().get('installed') or {}).get('finished'):
-            self.mode = 'check-local' if kind == 'check_update' else 'check-update'
+            self.mode = {'check_update': 'check-local', 'online_update': 'check-update',
+                         'online_installer': 'check-installer'}[kind]
             self.change = self.target_release = None
             if self.mode == 'check-local' or self.online():
                 self.check_for_update()

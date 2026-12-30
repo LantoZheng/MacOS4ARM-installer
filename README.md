@@ -1,4 +1,10 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+# MacOS4ARM Installer
+
+本仓库单独维护平板安装器。macOS 系统及配套系统资源继续来自[上游项目](https://github.com/yzddmr6/onepluspad-2pro-macos)。平板可分别联网检查系统更新和本仓库的签名安装器更新，也可从 macOS 导入签名 ZIP。安装器发布后会出现在[本仓库 Releases](https://github.com/LantoZheng/MacOS4ARM-installer/releases)。
+
+系统基线版本见根目录 `VERSION`，平板安装器版本见 `tools/installer/INSTALLER_VERSION`。当前两者分别为 1.0.1 和 1.0.2。
+
 <div align="center">
 
 # 一加平板 2 Pro 运行原生 macOS
@@ -9,7 +15,7 @@
 
 不是虚拟机、远程桌面或模拟器：macOS 的内核直接运行在平板的硬件上。
 
-[![release](https://img.shields.io/github/v/release/yzddmr6/onepluspad-2pro-macos?include_prereleases&label=release&color=orange)](https://github.com/yzddmr6/onepluspad-2pro-macos/releases) ![macOS](https://img.shields.io/badge/macOS-27.3.1-lightgrey) [![license](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSES/)
+[![release](https://img.shields.io/github/v/release/yzddmr6/onepluspad-2pro-macos?include_prereleases&label=upstream&color=orange)](https://github.com/yzddmr6/onepluspad-2pro-macos/releases) ![macOS](https://img.shields.io/badge/macOS-27.3.1-lightgrey) [![license](https://img.shields.io/badge/license-BSD--2--Clause--Patent-blue)](LICENSES/)
 
 [亮点](#亮点) · [界面](#界面) · [技术规格](#技术规格) · [支持状态](#支持状态) · [安装](#安装) · [文章](#文章) · [常见问题](#常见问题) · [工作原理](#工作原理) · [赞助](#赞助) · [更新记录](CHANGELOG.md) · [English](README.en.md)
 
@@ -151,7 +157,7 @@
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 均可，无需 Linux 主机；一根 USB-C 数据线
 - 可以上网的 Wi‑Fi：平板从 Apple 服务器下载约 13 GiB 系统文件
 - 充电器；电量低于 30% 且未接充电器时不能开始，完整要求见[准备](docs/INSTALL.md#准备)
-- 首次启动用本地源码构建的 `installer.img`；兼容的上游正式版可在平板上只更新系统及匹配的启动文件，定制安装环境只通过签名本地包更新，见[构建文档](docs/BUILD.md#本地安装环境与更新包)
+- 首次启动用本地源码构建的 `installer.img`；兼容的上游正式版可在平板上只更新系统及匹配的启动文件，定制安装环境也可从本仓库在线安装器发布更新，见[构建文档](docs/BUILD.md#本地安装环境与更新包)
 
 > 安装将**清除平板上的全部数据**（Android、Linux、macOS），请提前备份。[在平板上更新](docs/INSTALL.md#升级)保留 macOS 上的文件和设置。
 
@@ -198,7 +204,7 @@
 - [会清空数据吗，能装回 Android 吗](docs/FAQ.md#会清空数据吗能装回-android-吗)（会清空全部用户数据，可在“安装与更新”中选择“恢复 Android”）
 - [为什么不提供系统镜像下载](docs/FAQ.md#为什么不提供系统镜像下载)（Apple 的文件由平板在安装时自行下载并本机组装；组装结果含 Apple 文件与 GPL/APSL 链接限制，不可分发；Release 提供不含 Apple 文件的安装环境与预构建包）
 - [能用 App Store 和 iCloud 吗](docs/FAQ.md#能用-app-store-和-icloud-吗)（App Store 与基础 iCloud 服务均已支持；不支持依赖安全芯片的高级数据保护）
-- [如何升级到新版本](docs/INSTALL.md#升级)（平板可检查并适配兼容的上游正式版，也可从 macOS 导入签名本地包；更新保留用户文件与设置）
+- [如何升级到新版本](docs/INSTALL.md#升级)（系统和本仓库安装器分别联网更新，也可从 macOS 导入签名包；更新保留用户文件与设置）
 - [装坏了怎么救](docs/FAQ.md#装坏了怎么救)（原厂引导程序不变，随时可进 fastboot 重新启动安装环境，并有自动回退与续跑恢复）
 
 完整问答见 [FAQ](docs/FAQ.md)。遇到问题请提交 [Issue](../../issues)；参与开发请阅读 [CONTRIBUTING](CONTRIBUTING.md)；安全问题请见 [SECURITY](SECURITY.md)。

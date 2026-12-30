@@ -285,7 +285,7 @@ Without `--prebuilt-sums` the environment carries no such list; the computer rou
 
 ### Local installer and update package
 
-First boot needs a custom installer built from local source. Later the tablet fetches system archives and checksums from the official stable release without downloading its installer image. The archives must match the prebuilt manifest, and the official Apple kernel build pins must match the retained environment. Only after preflight does it update the system and matching boot files. The custom installer environment updates only from a signed local package. An upstream pin mismatch stops before writing to the device.
+First boot uses a locally built custom installer. Later the tablet offers separate online system and installer updates. System updates use verified official archives and require compatible Apple kernel pins and assembly inputs. Installer updates fetch this repository’s signed `MacOS4ARM.zip` release and verify it with the embedded public key. A signed ZIP can also be imported from macOS. Keep `~/.config/MacOS4ARM/installer.ed25519` private and outside the repository.
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -302,7 +302,9 @@ python3 tools/installer-package --image /path/to/ram-installer/installer.img \
   --sums /path/to/release/PREBUILT-SHA256SUMS --output /path/to/MacOS4ARM.zip
 ```
 
-The tool uses the matching private signing key at `~/.config/MacOS4ARM/installer.ed25519`, outside the repository and package, and replaces the image checksum with the custom image's checksum in the signed package. It checks the embedded `VERSION`, `local_update.py` and `setup_server.py` against this checkout and the archive checksums against the supplied release list. Copy the ZIP unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS, then follow [Upgrade](INSTALL.en.md#upgrade). Only newer versions are accepted. Compressed or encrypted ZIP members are unsupported; use the packaging tool rather than a general ZIP application.
+The tool uses the matching private signing key at `~/.config/MacOS4ARM/installer.ed25519`, outside the repository and package, and replaces the image checksum with the custom image's checksum in the signed package. It checks the embedded `VERSION`, `INSTALLER_VERSION`, `local_update.py` and `setup_server.py` against this checkout and the archive checksums against the supplied release list. Copy the ZIP unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS, then follow [Upgrade](INSTALL.en.md#upgrade). Only newer versions are accepted. Compressed or encrypted ZIP members are unsupported; use the packaging tool rather than a general ZIP application.
+
+For online distribution, attach the signed `MacOS4ARM.zip` to a stable release in this repository. Match the tag to `tools/installer/INSTALLER_VERSION`, for example `v1.0.2`. The tablet skips drafts and prereleases.
 
 ## Installing from a computer
 

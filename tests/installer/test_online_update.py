@@ -158,5 +158,48 @@ class SystemReleases(unittest.TestCase):
         self.assertEqual(self.discover()['version'], '1.0.1')
 
 
+class InstallerReleases(unittest.TestCase):
+    def test_only_stable_canonical_signed_packages_are_selected(self):
+        def entry(version, **changes):
+            result = dict(tag_name='v' + version, assets=[dict(name='MacOS4ARM.zip', size=123,
+                browser_download_url=update.INSTALLER_ASSETS + 'v' + version + '/MacOS4ARM.zip')])
+            result.update(changes)
+            return result
+        entries = [entry('1.0.2'), entry('2.0.0', draft=True), entry('3.0.0', prerelease=True),
+                   entry('4.0.0', assets=[])]
+        with mock.patch.object(update, 'read', return_value=json.dumps(entries).encode()) as read:
+            self.assertEqual(update.latest_installer()['version'], '1.0.2')
+            read.assert_called_once_with(update.INSTALLER_API)
+        with mock.patch.object(update, 'read', return_value=b'[]'):
+            self.assertIsNone(update.latest_installer())
+
+    def test_confirmed_download_checks_signed_image_and_selected_version(self):
+        import local_update
+        from test_local_update import Package
+        case = Package('test_signed_package')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        package = case.archive()
+        selected = dict(version='1.2.3', size=len(package), url='https://release.example/MacOS4ARM.zip')
+        def download(data=package, selection=selected, progress=lambda *args: None):
+            with mock.patch.object(update.urllib.request, 'urlopen', return_value=io.BytesIO(data)):
+                return update.download_installer(selection, len(case.image), progress)
+        self.assertEqual(download()['image'], case.image)
+        for data, message in ((package[:-1], 'incomplete'), (package+b'x', 'published size')):
+            with self.assertRaisesRegex(ValueError, message):
+                download(data)
+        with self.assertRaisesRegex(ValueError, 'version differs'):
+            download(selection=dict(selected, version='1.2.4'))
+        with self.assertRaises(InterruptedError):
+            download(progress=lambda *args: False)
+        from cryptography.exceptions import InvalidSignature
+        with self.assertRaises(InvalidSignature):
+            download(case.archive({'SIGNATURE': bytes(64)}))
+        with mock.patch.object(update.urllib.request, 'urlopen') as open_url:
+            with self.assertRaisesRegex(ValueError, 'partition limit'):
+                update.download_installer(dict(selected, size=len(case.image)+4097), len(case.image), lambda *args: None)
+            open_url.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

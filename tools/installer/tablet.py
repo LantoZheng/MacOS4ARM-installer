@@ -97,6 +97,11 @@ def latest_release():
     return online_update.latest_release()
 
 
+def latest_installer():
+    import online_update
+    return online_update.latest_installer()
+
+
 def attribute(path):
     """A sysfs attribute's text, '' where it cannot be read: qcom_battmgr's reads fail with EAGAIN while the ADSP is
     down, which Python's buffered reader turns into a TypeError."""
@@ -529,7 +534,10 @@ class TabletInstaller(main.Installer):
              'A newer installer is required')
         self.events.step('download')
         staged, image = self.work / 'installer-env', self.work / 'installer.img'
-        need('image' in release, 'Import a signed local installer package')
+        if 'image' not in release:
+            import online_update
+            release = online_update.download_installer(
+                release, int(self.fb.variable('partition-size:boot_a'), 16), self.events.transferred)
         image.write_bytes(release['image'])
         digest = main.digest(image)
         need(digest == release['sha256'], f"installer.img: SHA-256 {digest}, expected {release['sha256']}")
@@ -840,7 +848,7 @@ class TabletInstaller(main.Installer):
         self.events.step('download')
         state = self.read_esp()
         installed = parse_version((state.get('version') or {}).get('version'))
-        bundled = parse_version(self.own_env()[0]['version'])
+        bundled = parse_version((REPO / 'VERSION').read_text())
         if release:
             need(not change, 'This macOS build requires a compatible local installer')
             need(installed and parse_version(release['version']) > installed, 'A newer system release is required')

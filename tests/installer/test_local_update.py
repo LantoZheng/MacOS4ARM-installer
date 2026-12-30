@@ -77,7 +77,8 @@ class Package(unittest.TestCase):
             return original(path, *args, **kwargs)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'root'
-            for name in ('VERSION', 'tools/installer/local_update.py', 'tools/installer/setup_server.py'):
+            for name in ('VERSION', 'tools/installer/INSTALLER_VERSION', 'tools/installer/local_update.py',
+                         'tools/installer/setup_server.py'):
                 target = root / 'opt/erhai/src' / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((REPO / name).read_bytes())
@@ -91,7 +92,9 @@ class Package(unittest.TestCase):
             valid = image()
             with mock.patch.object(runpy, 'run_path', side_effect=modules):
                 result = cli['package'](valid, sums, self.key)
-                self.assertEqual(local_update.unpack(result, boot_bytes)['image'], valid)
+                parsed = local_update.unpack(result, boot_bytes)
+                self.assertEqual(parsed['image'], valid)
+                self.assertEqual(parsed['version'], (REPO / 'tools/installer/INSTALLER_VERSION').read_text().strip())
                 with self.assertRaisesRegex(ValueError, 'checksums differ'):
                     cli['package'](valid, sums.replace('0', '1'), self.key)
                 with self.assertRaisesRegex(ValueError, 'private key'):

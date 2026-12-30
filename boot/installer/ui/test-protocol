@@ -133,19 +133,20 @@ def main():
     if run.returncode or got != want:
         sys.exit(f'exit {run.returncode}\n{run.stderr}\ngot  {got}\nwant {want}')
     for language, change, title, note, importing, online in (
-            ('zh', '更改型号', '选择平板型号', '请查看平板机身上的型号标识，按实物标签选择。', '导入本地更新', '在线检查更新'),
+            ('zh', '更改型号', '选择平板型号', '请查看平板机身上的型号标识，按实物标签选择。', '导入本地更新', '在线更新系统'),
             ('en', 'Change model', 'Choose the tablet model', "Choose the model printed on the tablet's physical label.",
-             'Import local update', 'Check online')):
+             'Import local update', 'Update system online')):
         model = first['model']
         sequence = [model, {'tap': title}, {'tap': note}]
         sequence += [{'tap': name.upper()} for name in model['models']]
         sequence += [{'tap': 'English' if language == 'zh' else '中文'},
                      {'tap': '中文' if language == 'zh' else 'English'}]
-        sequence += [welcome_installed, {'tap': change}, {'tap': importing}, {'tap': online}]
+        sequence += [welcome_installed, {'tap': change}, {'tap': importing}, {'tap': online},
+                     {'tap': '在线更新安装器' if language == 'zh' else 'Update installer online'}]
         expected = [{'action': 'model', 'value': name} for name in model['models']]
         expected += [{'action': 'lang', 'value': 'en' if language == 'zh' else 'zh'},
                      {'action': 'lang', 'value': language},
-                     {'action': 'change_model'}, {'action': 'check_update'}, {'action': 'online_update'}]
+                     {'action': 'change_model'}, {'action': 'check_update'}, {'action': 'online_update'}, {'action': 'online_installer'}]
         check = subprocess.run([*command, '--lang', language],
                                input=''.join(json.dumps(m, ensure_ascii=False) + '\n' for m in sequence),
                                text=True, capture_output=True)

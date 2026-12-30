@@ -437,8 +437,10 @@ def native(work):
         (root / 'etc' / name).write_text(text)
     (root / 'etc/resolv.conf').symlink_to('/run/resolv.conf')
     release = (REPO / 'VERSION').read_text().strip()
+    installer_release = (REPO / 'tools/installer/INSTALLER_VERSION').read_text().strip()
     (root / 'opt/erhai/release.json').write_text(json.dumps(dict(
-        version=release, macos=runpy.run_path(str(REPO / 'image/macos_release.py'))['release']()['macos'],
+        version=release, installer_version=installer_release,
+        macos=runpy.run_path(str(REPO / 'image/macos_release.py'))['release']()['macos'],
         assets=f'{options["release_base"]}/v{release}')) + '\n')
     if (work / 'prebuilt.sha256').is_file():
         shutil.copyfile(work / 'prebuilt.sha256', root / 'opt/erhai/prebuilt.sha256')
@@ -460,11 +462,10 @@ def native(work):
                                 BOARD['CONFIG']['boot']['firmware']['ramoops_base'])
     # Deterministic gzip: ABL inflates a gzip kernel, and the 66 MB Image would leave no room in boot_a.
     kernel_gz = gzip.compress(kernel, 9, mtime=0)
-    version = (REPO / 'VERSION').read_text().strip()
     command = ('rdinit=/init erhai.installer=1 console=tty0 panic=10 softlockup_panic=1 cpuidle.off=1 '
                'deferred_probe_timeout=-1 retain_initrd')
     (root / 'etc/erhai-installer.json').write_text(json.dumps(dict(
-        version=version, url=f'{options["release_base"]}/v{version}/installer.img',
+        version=installer_release, url=f'{options["release_base"]}/v{release}/installer.img',
         cmdline=command,
         kernel_sha256=hashlib.sha256(kernel).hexdigest(), dtb_sha256=hashlib.sha256(dtb).hexdigest(),
         kernel_release=(work / 'modules/release').read_text().strip()), indent=2) + '\n')

@@ -54,7 +54,8 @@ def package(image, sums_text, private_key):
     if not parts:
         raise ValueError('installer image is not Android v2')
     files = members(parts['ramdisk'])
-    for name in ('VERSION', 'tools/installer/local_update.py', 'tools/installer/setup_server.py'):
+    for name in ('VERSION', 'tools/installer/INSTALLER_VERSION', 'tools/installer/local_update.py',
+                 'tools/installer/setup_server.py'):
         if files.get('opt/erhai/src/' + name) != (REPO / name).read_bytes():
             raise ValueError(f'installer image does not match this checkout: {name}')
     parse = runpy.run_path(str(REPO / 'tools/build-support/tablet.py'))['parse_sha256sums']
@@ -72,7 +73,7 @@ def package(image, sums_text, private_key):
         raise ValueError('private key does not match the installer public key')
     sums['installer.img'] = hashlib.sha256(image).hexdigest()
     checksums = ''.join(f'{digest}  {name}\n' for name, digest in sorted(sums.items())).encode('ascii')
-    version = (REPO / 'VERSION').read_text().strip().encode('ascii') + b'\n'
+    version = (REPO / 'tools/installer/INSTALLER_VERSION').read_text().strip().encode('ascii') + b'\n'
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as archive:
         for name, data in zip(local_update.NAMES, (version, checksums, image, private_key.sign(version + checksums))):

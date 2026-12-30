@@ -97,3 +97,52 @@ def latest_release(releases_url=RELEASES_API):
             raise ValueError('Invalid upstream comparison revision')
         result['revision'] = revision[:12]
     return result
+
+
+INSTALLER_API = 'https://api.github.com/repos/LantoZheng/MacOS4ARM-installer/releases'
+INSTALLER_ASSETS = 'https://github.com/LantoZheng/MacOS4ARM-installer/releases/download/'
+
+
+def latest_installer():
+    """Select the newest public, stable signed installer package without fetching it."""
+    candidates = []
+    for entry in json.loads(read(INSTALLER_API)):
+        tag = entry.get('tag_name', '')
+        match = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', tag)
+        if entry.get('draft') or entry.get('prerelease') or not match:
+            continue
+        url = INSTALLER_ASSETS + tag + '/MacOS4ARM.zip'
+        for asset in entry.get('assets', []):
+            size = asset.get('size')
+            if asset.get('name') == 'MacOS4ARM.zip' and asset.get('browser_download_url') == url and \
+                    isinstance(size, int) and size > 0:
+                numbers = tuple(map(int, match.groups()))
+                candidates.append((numbers, dict(version='.'.join(map(str, numbers)), url=url, size=size)))
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
+def download_installer(release, boot_bytes, progress):
+    """Read the bounded package in RAM and verify its signature before returning an image."""
+    import local_update
+    size = release['size']
+    if size > boot_bytes + 4096:
+        raise ValueError('Online installer package exceeds the boot partition limit')
+    request = urllib.request.Request(release['url'], headers={'User-Agent': 'MacOS4ARM-installer'})
+    # Use the same release connection timeout as read().
+    with urllib.request.urlopen(request, timeout=15) as response:
+        data = bytearray()
+        while True:
+            part = response.read(min(1 << 20, size + 1 - len(data)))
+            if not part:
+                break
+            data.extend(part)
+            if len(data) > size:
+                raise ValueError('Online installer package exceeds its published size')
+            if progress('download', len(data), size) is False:
+                raise InterruptedError('Installer download cancelled')
+    if len(data) != size:
+        raise ValueError('Online installer package is incomplete')
+    result = local_update.unpack(bytes(data), boot_bytes)
+    if result['version'] != release['version']:
+        raise ValueError('Signed installer version differs from the selected release')
+    return result

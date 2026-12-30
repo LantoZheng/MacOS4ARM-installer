@@ -285,7 +285,7 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 ### 本地安装环境与更新包
 
-首次启动需要从本地源码构建定制安装器。之后平板直接从上游正式版获取系统归档和校验清单，不下载官方安装器镜像。系统归档须匹配预构建清单，官方 Apple 内核构建锁须与当前环境一致；预检完成后才更新系统及配套启动文件。定制安装环境只从签名本地包更新。上游锁定项不兼容时，设备写入前会停止。
+根目录 `VERSION` 是系统基线；`tools/installer/INSTALLER_VERSION` 是独立安装器版本，两者分别进入系统更新记录和安装器包。首次启动用本地构建镜像。平板可分别在线检查上游系统和本仓库的定制安装器 Releases。系统路径校验四个官方归档、预构建清单、Apple 内核构建锁及安装器基线差异；安装器路径下载 `MacOS4ARM.zip` 并用内嵌公钥验签。签名包也可从 macOS Data 卷离线导入。私钥 `~/.config/MacOS4ARM/installer.ed25519` 留在发布者电脑，不放入仓库或包。
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -295,14 +295,16 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。确认的型号与磁盘 GUID 一起保存在 ESP。系统在线更新保留这份安装环境，通过预检后更新系统启动载荷及需要变化的启动组件。平板从上游正式版下载并校验系统预构建包。
 
-新版本的安装器通过本地源码重新构建，再使用与该系统版本匹配的发布校验清单制作签名包。该包只导入平板中的定制安装环境：
+构建新安装器前递增 `tools/installer/INSTALLER_VERSION`，系统基线 `VERSION` 只有随系统基线变更时才更新：
 
 ```sh
 python3 tools/installer-package --image /path/to/ram-installer/installer.img \
   --sums /path/to/release/PREBUILT-SHA256SUMS --output /path/to/MacOS4ARM.zip
 ```
 
-工具使用仓库和包之外的匹配签名私钥 `~/.config/MacOS4ARM/installer.ed25519`，将包中镜像校验值换成定制镜像的校验值后签名。工具会对照当前源码检查镜像中的 `VERSION`、`local_update.py` 和 `setup_server.py`，并对照提供的发布清单核验内嵌的归档校验值。在 macOS 中将 ZIP 原样复制到 `/Users/Shared/MacOS4ARM.zip`，按[升级](INSTALL.md#升级)操作。只接受更新版本；不支持压缩或加密的 ZIP 成员，请使用打包工具。
+工具使用仓库和包之外的匹配签名私钥 `~/.config/MacOS4ARM/installer.ed25519`，将包中镜像校验值换成定制镜像的校验值后签名。工具会对照当前源码检查镜像中的 `VERSION`、`INSTALLER_VERSION`、`local_update.py` 和 `setup_server.py`，并对照提供的发布清单核验内嵌的归档校验值。在 macOS 中将 ZIP 原样复制到 `/Users/Shared/MacOS4ARM.zip`，按[升级](INSTALL.md#升级)操作。只接受更新版本；不支持压缩或加密的 ZIP 成员，请使用打包工具。
+
+发布时使用与安装器版本对应的正式标签（例如 `v1.0.2`），将签名包以 `MacOS4ARM.zip` 原名附到本仓库的 GitHub Release。草稿和预发布版不会出现在平板上。
 
 ## 从电脑安装
 
