@@ -2549,8 +2549,8 @@ class SelfUpdate(unittest.TestCase):
         self.assertIsNone(self.sent[-1]['target_version'])
 
     def test_an_update_shows_what_it_downloads(self):
-        # System downloads exclude the retained installer environment.
-        for directory, mib in ((OWN_DIR, 45), (tablet.DIR + '/0.15.0-b2b2b2b2', 45)):
+        # 18 MiB of prebuilt archives plus 31 MiB of kernel cache, without the retained installer.
+        for directory, mib in ((OWN_DIR, 49), (tablet.DIR + '/0.15.0-b2b2b2b2', 49)):
             server = self.server(lambda: None, online=False, directory=directory)
             server.probe.new_macos = lambda: None
             server.release['version'] = '0.17.0'
@@ -2620,7 +2620,7 @@ class SelfUpdate(unittest.TestCase):
                              online_latest=latest)
         server.probe.new_macos = lambda: None
         shown = self.press(server, action='online_update')
-        self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', 45))
+        self.assertEqual((shown['screen'], shown['download_mib']), ('wifi', 49))
         latest.assert_not_called()
         with mock.patch.object(server, 'erhai_net', return_value=''):
             shown = self.press(server, action='wifi_connect', ssid='Home', psk='', proxy='')
