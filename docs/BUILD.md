@@ -282,7 +282,7 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
 
 ### 本地安装环境与更新包
 
-根目录 `VERSION` 是系统基线；`tools/installer/INSTALLER_VERSION` 是独立安装器版本，两者分别进入系统更新记录和安装器包。首次启动用本地构建镜像。平板可分别在线检查上游系统和本仓库的定制安装器 Releases。系统路径校验四个官方归档、预构建清单、Apple 内核构建锁及安装器基线差异；安装器路径下载 `MacOS4ARM.zip` 并用内嵌公钥验签。签名包也可从 macOS Data 卷离线导入。私钥 `~/.config/MacOS4ARM/installer.ed25519` 留在发布者电脑，不放入仓库或包。
+根目录 `VERSION` 和 `tools/installer/INSTALLER_VERSION` 分别记录系统和安装器版本。“更新到 N”使用本仓库同版本的预构建包。“在线更新系统”单独检查上游的归档、清单、Apple 锁定项和组装兼容性。安装器更新从本仓库下载或从 macOS 导入 `MacOS4ARM.zip`，用内嵌公钥验签。私钥 `~/.config/MacOS4ARM/installer.ed25519` 留在发布者电脑，不放入仓库或包。
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -290,7 +290,7 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
   --prebuilt-sums /path/to/archive-sums
 ```
 
-首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。确认的型号与磁盘 GUID 一起保存在 ESP。系统在线更新保留这份安装环境，通过预检后更新系统启动载荷及需要变化的启动组件。平板从上游正式版下载并校验系统预构建包。
+首次用 `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` 启动，并选择平板实际的 OPD 型号。确认的型号与磁盘 GUID 一起保存在 ESP。系统更新保留定制安装环境，经预检后更新系统启动载荷及需要变化的启动组件。
 
 构建新安装器前递增 `tools/installer/INSTALLER_VERSION`，系统基线 `VERSION` 只有随系统基线变更时才更新：
 

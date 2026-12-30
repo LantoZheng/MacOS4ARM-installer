@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 # MacOS4ARM Installer
 
-This repository maintains the tablet installer separately. macOS and its system assets still come from the [upstream project](https://github.com/yzddmr6/onepluspad-2pro-macos). The tablet can check for upstream system and signed installer updates independently, or import a signed ZIP from macOS. Installer releases will appear on this repository's [Releases page](https://github.com/LantoZheng/MacOS4ARM-installer/releases).
+Download the custom installer and matching system archives from [this fork’s releases](https://github.com/LantoZheng/MacOS4ARM-installer/releases). The tablet fetches macOS files from Apple and assembles the system locally.
 
-The system baseline is in the root `VERSION`; the tablet installer has its own version in `tools/installer/INSTALLER_VERSION`. They are currently 1.1.0 and 1.0.3, respectively.
+Already using the custom installer? Choose "Update installer online", restart into "Install and update", then choose "Update to 1.1.1". You can also import the signed `MacOS4ARM.zip` from macOS. "Update system online" checks [upstream releases](https://github.com/yzddmr6/onepluspad-2pro-macos/releases) separately.
 
 <div align="center">
 
@@ -157,7 +157,7 @@ The computer runs one command, and everything else happens on the tablet's touch
 - A computer with Google's [Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (`fastboot`), running Windows, macOS or Linux, with no Linux host required; a USB-C data cable
 - Wi‑Fi with internet access: the tablet downloads about 13 GiB of system files from Apple
 - A charger; installation does not start below 30% battery without one. Full requirements in [Preparation](docs/INSTALL.en.md#preparation)
-- A locally built `installer.img` for first boot; compatible upstream stable releases update the system and matching boot files on the tablet. The custom installer can update online from this repository or from a signed local package. See [Building](docs/BUILD.en.md#local-installer-and-update-package)
+- [installer.img](https://github.com/LantoZheng/MacOS4ARM-installer/releases/latest/download/installer.img) for the first boot. You can also [build it locally](docs/BUILD.en.md#local-installer-and-update-package).
 
 > Installing **erases all data on the tablet** (Android, Linux and macOS). Back it up first. [Updating on the tablet](docs/INSTALL.en.md#upgrade) keeps the files and settings on macOS.
 

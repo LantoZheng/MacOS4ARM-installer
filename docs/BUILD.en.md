@@ -282,7 +282,7 @@ Without `--prebuilt-sums` the environment carries no such list; the computer rou
 
 ### Local installer and update package
 
-First boot uses a locally built custom installer. Later the tablet offers separate online system and installer updates. System updates use verified official archives and require compatible Apple kernel pins and assembly inputs. Installer updates fetch this repository’s signed `MacOS4ARM.zip` release and verify it with the embedded public key. A signed ZIP can also be imported from macOS. Keep `~/.config/MacOS4ARM/installer.ed25519` private and outside the repository.
+`VERSION` identifies the system and `tools/installer/INSTALLER_VERSION` identifies the installer. "Update to N" uses the matching archives from this fork. "Update system online" checks upstream archives, Apple pins and assembly compatibility separately. Installer updates verify the signature on `MacOS4ARM.zip` with the embedded public key, whether downloaded from this repository or imported from macOS. Keep `~/.config/MacOS4ARM/installer.ed25519` private and outside the repository.
 
 ```sh
 sed '/ installer.img$/d' /path/to/release/PREBUILT-SHA256SUMS > /path/to/archive-sums
@@ -290,7 +290,7 @@ python3 tools/installer-build --inputs /path/to/inputs --output /path/to/ram-ins
   --prebuilt-sums /path/to/archive-sums
 ```
 
-Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The confirmed model is saved on the ESP with the disk GUID. Online system updates retain this environment, preflight the release, then update the system payload and any matching boot components. The tablet fetches and verifies system prebuilt archives from the official release.
+Run `fastboot -s SERIAL boot /path/to/ram-installer/installer.img` for the first start and choose the physical OPD model. The installer saves the model and disk GUID on the ESP. System updates retain this installer and replace the system payload and matching boot components after preflight.
 
 Rebuild a newer installer from local source and package it with the release checksum list for its matching system version. This signed package imports only the custom installer environment on the tablet:
 

@@ -65,7 +65,7 @@ If `fastboot devices` prints nothing, or the tablet is in fastboot but the compu
 
 ### Starting the installer
 
-Build the custom `installer.img` from this private 1.0.0 checkout; see [Local installer and update package](BUILD.en.md#local-installer-and-update-package). With the tablet in fastboot and connected, run:
+Download [installer.img](https://github.com/LantoZheng/MacOS4ARM-installer/releases/latest/download/installer.img) from this fork or [build it locally](BUILD.en.md#local-installer-and-update-package). With the tablet in fastboot and connected, run:
 
 ```sh
 fastboot -s SERIAL boot installer.img
@@ -164,7 +164,7 @@ The files and settings on macOS stay. How to update depends on the version the t
 | No "Install and update" menu entry | Restore the custom installer environment before updating on the tablet |
 | The upstream release requires different Apple or build pins | Wait for a compatible local installer package. The current environment stops before writing to the device |
 
-Initial setup uses the computer to boot a locally built image. Later, the tablet checks for system and custom installer releases independently.
+**To install the system from this fork**, choose "Update installer online" or import the signed ZIP. Restart into "Install and update", then choose "Update to 1.1.1". "Update system online" checks upstream releases.
 
 Online update:
 
@@ -174,7 +174,7 @@ Online update:
 
 For an offline installer update, copy a higher-version signed `MacOS4ARM.zip` unchanged to `/Users/Shared/MacOS4ARM.zip` in macOS. Do not extract or recompress it. Choose "Import local update" and confirm "Update installer to N". Online and local installer packages use the same embedded public key. Compressed or encrypted ZIP members, unsupported macOS Data layouts and packages no newer than the running installer are rejected.
 
-"Update to N" downloads the official prebuilt archives and Apple kernel file needed to assemble the system, verifies them, and builds the new boot payload in memory:
+"Update to N" downloads the matching prebuilt archives from this fork and the kernel file from Apple, verifies them, and builds the new boot payload in memory:
 
 | Item | On update |
 | --- | --- |

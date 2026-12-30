@@ -1242,16 +1242,20 @@ class TabletFlows(unittest.TestCase):
         t, _ = self.install('android-macos')
         store = t.root / 'espfs' / f'sda{t.table.part("macos_esp").number}'
         version = store / 'EFI/DARWIN/VERSION'
-        version.write_text(json.dumps(dict(json.loads(version.read_text()), version='1.1.0')))
+        bundled = (REPO / 'VERSION').read_text().strip()
+        major, minor, patch = tablet.parse_version(bundled)
+        newer = f'{major}.{minor}.{patch + 1}'
+        version.write_text(json.dumps(dict(json.loads(version.read_text()), version=bundled)))
         before = self.esp_files(t)
         app = self.installer(t, 'update')
-        app.target_release = dict(version='1.1.1', assets='https://release.example/v1.1.1', sums='verified sums', revision='abcdef123456')
+        app.target_release = dict(version=newer, assets=f'https://release.example/v{newer}',
+                                  sums='verified sums', revision='abcdef123456')
         t.events.clear()
         self.run_installer(app)
-        self.assertEqual(t.assembly.online[:2], ('https://release.example/v1.1.1', 'verified sums'))
-        self.assertTrue(t.assembly.online[2].endswith(' 1.1.1 (abcdef123456)'))
+        self.assertEqual(t.assembly.online[:2], (f'https://release.example/v{newer}', 'verified sums'))
+        self.assertTrue(t.assembly.online[2].endswith(f' {newer} (abcdef123456)'))
         self.assertNotIn('ERHAI_SYSTEM_VERSION', os.environ)
-        self.assertEqual(json.loads(version.read_text())['version'], '1.1.1')
+        self.assertEqual(json.loads(version.read_text())['version'], newer)
         files = self.esp_files(t)
         for name in [main.MENU, tablet.MODEL, *(f'{OWN_DIR}/{name}' for name in tablet.ENV)]:
             self.assertEqual(before[name], files[name])

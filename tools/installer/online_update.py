@@ -9,6 +9,8 @@ import urllib.request
 
 REPO = Path(__file__).resolve().parents[2]
 UPSTREAM = 'https://github.com/yzddmr6/onepluspad-2pro-macos/releases/download/'
+# Compare from the upstream release we merged, not the fork's own release number.
+UPSTREAM_BASE = '1.1.0'
 RAW = 'https://raw.githubusercontent.com/yzddmr6/onepluspad-2pro-macos/'
 RELEASES_API = 'https://api.github.com/repos/yzddmr6/onepluspad-2pro-macos/releases'
 ARCHIVES = {role: f'erhai-prebuilt-{name}.tar.zst' for role, name in
@@ -81,9 +83,9 @@ def latest_release(releases_url=RELEASES_API):
         if target != local:
             raise ValueError(f'{version} changes {name}; update the local installer first')
     result = dict(version=version, assets=base, sums=sums)
-    embedded = (REPO / 'VERSION').read_text().strip()
-    if numbers > tuple(map(int, embedded.split('.'))):
-        comparison = json.loads(read(RELEASES_API.rsplit('/', 1)[0] + f'/compare/v{embedded}...{tag}'))
+    if numbers > tuple(map(int, UPSTREAM_BASE.split('.'))):
+        url = RELEASES_API.rsplit('/', 1)[0] + f'/compare/v{UPSTREAM_BASE}...{tag}'
+        comparison = json.loads(read(url))
         files, commits = comparison.get('files'), comparison.get('commits')
         if (comparison.get('status') != 'ahead' or not isinstance(files, list) or len(files) >= 300 or
                 not commits or comparison.get('total_commits') != len(commits)):

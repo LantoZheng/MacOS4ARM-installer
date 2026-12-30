@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
 # MacOS4ARM Installer
 
-本仓库单独维护平板安装器。macOS 系统及配套系统资源继续来自[上游项目](https://github.com/yzddmr6/onepluspad-2pro-macos)。平板可分别联网检查系统更新和本仓库的签名安装器更新，也可从 macOS 导入签名 ZIP。安装器发布后会出现在[本仓库 Releases](https://github.com/LantoZheng/MacOS4ARM-installer/releases)。
+从[本仓库的发行页](https://github.com/LantoZheng/MacOS4ARM-installer/releases)下载定制安装器和配套系统预构建包。平板从 Apple 获取 macOS 文件，在本机组装系统。
 
-系统基线版本见根目录 `VERSION`，平板安装器版本见 `tools/installer/INSTALLER_VERSION`。当前两者分别为 1.1.0 和 1.0.3。
+已有定制安装器：先选“在线更新安装器”，重启进入“安装与更新”，再选“更新到 1.1.1”。也可从 macOS 导入签名包 `MacOS4ARM.zip`。“在线更新系统”单独检查[上游版本](https://github.com/yzddmr6/onepluspad-2pro-macos/releases)。
 
 <div align="center">
 
@@ -157,7 +157,7 @@
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 均可，无需 Linux 主机；一根 USB-C 数据线
 - 可以上网的 Wi‑Fi：平板从 Apple 服务器下载约 13 GiB 系统文件
 - 充电器；电量低于 30% 且未接充电器时不能开始，完整要求见[准备](docs/INSTALL.md#准备)
-- 首次启动用本地源码构建的 `installer.img`；兼容的上游正式版可在平板上只更新系统及匹配的启动文件，定制安装环境也可从本仓库在线安装器发布更新，见[构建文档](docs/BUILD.md#本地安装环境与更新包)
+- 首次启动用的 [installer.img](https://github.com/LantoZheng/MacOS4ARM-installer/releases/latest/download/installer.img)，或按[构建文档](docs/BUILD.md#本地安装环境与更新包)自行构建
 
 > 安装将**清除平板上的全部数据**（Android、Linux、macOS），请提前备份。[在平板上更新](docs/INSTALL.md#升级)保留 macOS 上的文件和设置。
 

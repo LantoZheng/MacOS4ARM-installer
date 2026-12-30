@@ -3,6 +3,14 @@
 
 [中文](CHANGELOG.md)
 
+## 1.1.1
+
+2026-12-30
+
+This fork now ships a signed installer and matching system archives. The system includes XNU scheduler changes, fixes for Wi‑Fi scanning and association, and KrunKit tools for running virtual machines with Gunyah.
+
+If you already use the custom installer, choose "Update installer online", restart into "Install and update", then choose "Update to 1.1.1". "Update system online" still checks upstream releases.
+
 ## 1.1.0
 
 2026-12-30
