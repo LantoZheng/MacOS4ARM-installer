@@ -236,10 +236,10 @@ static void testAssociationPoll()
   scanEndOwed(scans, kScanEndRadio, 42);
   CHECK(!poll.activity(250));
   for (unsigned i = 0; i < 8; ++i) CHECK(next() == 250);
-  CHECK(scanEndsFromRadio(scans, 41) == 1);
+  CHECK(scanEndsFromRadio(scans, 41, state) == 1);
   CHECK(next() == 250);
-  CHECK(scanEndsFromRadio(scans, 42) == 1);
-  CHECK(scanEndsFromRadio(scans, 42) == 0);
+  CHECK(scanEndsFromRadio(scans, 42, state) == 1);
+  CHECK(scanEndsFromRadio(scans, 42, state) == 0);
   settle();
   CHECK(poll.next(state, scans, false, true) == 250);
   settle();
@@ -1151,22 +1151,22 @@ int main()
             scanEndKind(1, false) == kScanEndNow);   // a live scan the radio could not take: its end at once
       scanEndOwed(e, kScanEndHeld, 0);
       scanEndOwed(e, kScanEndNow, 0);
-      CHECK(e.radioAsked == 0 && e.radioDone == 0 && scanEndsFromRadio(e, 0) == 0);   // nothing owed, no timer
+      CHECK(e.radioAsked == 0 && e.radioDone == 0 && scanEndsFromRadio(e, 0, r.st) == 0);   // nothing owed, no timer
       // the radio's serials run on from earlier asks (another front end before this one): asked 41, nothing ended yet
       scanEndOwed(e, kScanEndRadio, 41);
-      CHECK(scanEndsFromRadio(e, 40) == 0);   // the radio says 40 ended: an ask before this one, nothing owed
-      CHECK(scanEndsFromRadio(e, 41) == 1);   // its probes ran: one end, once
-      CHECK(scanEndsFromRadio(e, 41) == 0);
+      CHECK(scanEndsFromRadio(e, 40, r.st) == 0);   // the radio says 40 ended: an ask before this one, nothing owed
+      CHECK(scanEndsFromRadio(e, 41, r.st) == 1);   // its probes ran: one end, once
+      CHECK(scanEndsFromRadio(e, 41, r.st) == 0);
       // two asks, the first replaced before the radio took it: both end when the second does
       scanEndOwed(e, kScanEndRadio, 42);
       scanEndOwed(e, kScanEndRadio, 43);
-      CHECK(scanEndsFromRadio(e, 41) == 0 && scanEndsFromRadio(e, 43) == 2 && scanEndsFromRadio(e, 44) == 0);
+      CHECK(scanEndsFromRadio(e, 41, r.st) == 0 && scanEndsFromRadio(e, 43, r.st) == 2 && scanEndsFromRadio(e, 44, r.st) == 0);
       // one at a time: the first ended, the second not yet
       scanEndOwed(e, kScanEndRadio, 44);
       scanEndOwed(e, kScanEndRadio, 45);
-      CHECK(scanEndsFromRadio(e, 44) == 1 && scanEndsFromRadio(e, 45) == 1);
+      CHECK(scanEndsFromRadio(e, 44, r.st) == 1 && scanEndsFromRadio(e, 45, r.st) == 1);
       // a serial past every ask (none of ours) moves nothing
-      CHECK(scanEndsFromRadio(e, 50) == 0 && e.radioDone == 45);
+      CHECK(scanEndsFromRadio(e, 50, r.st) == 0 && e.radioDone == 45);
       // SCAN_CACHE_UPDATED: only when a list was published since the last look (the first look counts, posts nothing)
       CHECK(!scanListChanged(e, 7) && !scanListChanged(e, 7) && scanListChanged(e, 8) && !scanListChanged(e, 8));
       CHECK(scanListChanged(e, 11) && !scanListChanged(e, 11));   // several lists between two looks: one event
@@ -1192,7 +1192,7 @@ int main()
       }
       CHECK(!bg.ask(false, kScanResult, kScanResultBytes27).error);
       std::memcpy(&current, bg.at(0), sizeof current);
-      CHECK(current.rssi == -33 && current.bssid[5] == 3 && scanEndsFromRadio(ends, 1) == 0);
+      CHECK(current.rssi == -33 && current.bssid[5] == 3 && scanEndsFromRadio(ends, 1, bg.st) == 0);
       CHECK(!bg.ask(true, kScanCacheClear, 0, false).error);
       CHECK(scanListChanged(ends, 5) && !ends.refreshBeforeRead(bg.st));
       CHECK(bg.ask(false, kScanResult, kScanResultBytes27).error == kErrEndOfResults);
@@ -1296,9 +1296,11 @@ int main()
       // 3. Abandoned reader recovery via 2-tick mark-and-sweep without blocking refreshes forever.
       ScanEnds ends;
       ends.pendingList = true;
+      scanEndOwed(ends, kScanEndRadio, 41);
       CHECK(readBssidTail(kReaderA, b) == 0 && b == 1);
       CHECK(readBssidTail(kReaderB, b) == 0 && b == 1);
       CHECK(!ends.refreshBeforeRead(c.st));
+      CHECK(scanEndsFromRadio(ends, 41, c.st) == 0 && ends.radioDone == 40);
       sweepStaleScanReaders(c.st);   // tick 1: marks both stale
       CHECK(hasActiveScanReader(c.st) && !ends.refreshBeforeRead(c.st));
       CHECK(readBssidTail(kReaderA, b) == 0 && b == 2);   // A makes progress: clears A's stale bit
@@ -1307,10 +1309,18 @@ int main()
       sweepStaleScanReaders(c.st);   // tick 3: A also reaped after staying idle
       CHECK(!hasActiveScanReader(c.st) && ends.refreshBeforeRead(c.st));
 
-      // 4. Overflow beyond kScanReadersMax evicts stale/LRU slot cleanly; SCANCACHE_CLEAR & DISASSOCIATE(flush) clear all.
-      for (uint64_t rId = 1; rId <= kScanReadersMax + 2; ++rId)
+      CHECK(scanEndsFromRadio(ends, 41, c.st) == 1 && scanEndsFromRadio(ends, 41, c.st) == 0);
+      CHECK(readBssidTail(kReaderA, b) == kErrEndOfResults);
+      CHECK(readBssidTail(kReaderB, b) == kErrEndOfResults);
+
+      // 4. An extra reader cannot rewind a live drain. An abandoned slot can be reused.
+      for (uint64_t rId = 1; rId <= kScanReadersMax; ++rId)
         CHECK(readBssidTail(0x3000 + rId, b) == 0 && b == 1);
-      CHECK(hasActiveScanReader(c.st));
+      CHECK(readBssidTail(kReaderA, b) == kErrEndOfResults);
+      CHECK(readBssidTail(0x3001, b) == 0 && b == 2);
+      sweepStaleScanReaders(c.st);
+      sweepStaleScanReaders(c.st);
+      CHECK(readBssidTail(kReaderA, b) == 0 && b == 1);
       CHECK(c.ask(true, kScanCacheClear, 0, false).error == 0 && !hasActiveScanReader(c.st));
       c.st.cacheCleared = false;
       c.st.scan.count = 3;

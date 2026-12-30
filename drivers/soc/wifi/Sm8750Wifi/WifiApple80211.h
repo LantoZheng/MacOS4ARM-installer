@@ -718,13 +718,11 @@ inline AssociationEvents associationEvents(const Association &old, const Associa
 }
 
 // Per-caller-thread scan result iterator slots inside State (fixed size to stay
-// within the 32 KiB State budget; covers concurrent airportd cached/live drains
-// with stale/LRU eviction on overflow).
+// within the 32 KiB State budget; a new drain cannot evict a live reader).
 constexpr uint32_t kScanReadersMax = 8;
 struct ScanReader {
   uint64_t readerId = 0;   // opaque caller thread token (0 = single-thread default)
   uint32_t cursor = 0;     // next scan entry index to serve
-  uint32_t order = 0;      // monotonic access sequence for LRU eviction
   bool active = false;
   bool stale = false;      // 2-tick mark-and-sweep via sweepStaleScanReaders()
 };
@@ -739,7 +737,6 @@ struct State {
   LinkEvent linkEvent = {};        // event4 and GET156 agree, including a voluntary leave
   uint32_t cursor = 0;            // last-served SCAN_RESULT cursor (0 at list end or when idle)
   ScanReader scanReaders[kScanReadersMax];
-  uint32_t scanReaderOrder = 0;
   bool cacheCleared = false;      // SCANCACHE_CLEAR since the last SCAN_REQ: no result until the next scan
   ScanSnapshot scan;              // the scan list as of the last refresh
   uint8_t mac[6] = {};
@@ -1141,29 +1138,19 @@ inline bool hasOtherActiveScanReader(const State &s, uint64_t readerId)
 inline ScanReader *findScanReader(State &s, uint64_t readerId)
 {
   for (uint32_t i = 0; i < kScanReadersMax; ++i)
-    if (s.scanReaders[i].active && s.scanReaders[i].readerId == readerId) return &s.scanReaders[i];
+    if (s.scanReaders[i].cursor && s.scanReaders[i].readerId == readerId) return &s.scanReaders[i];
   return nullptr;
 }
 
-inline ScanReader &acquireScanReader(State &s, uint64_t readerId)
+// Keep a paused thread's end marker until its slot is needed for a new drain.
+inline ScanReader *freeScanReader(State &s)
 {
-  if (ScanReader *existing = findScanReader(s, readerId)) return *existing;
-  ScanReader *victim = nullptr;
-  for (uint32_t i = 0; i < kScanReadersMax; ++i) {
-    if (!s.scanReaders[i].active) {
-      victim = &s.scanReaders[i];
-      break;
-    }
-    if (!victim || (s.scanReaders[i].stale && !victim->stale) ||
-        (s.scanReaders[i].stale == victim->stale &&
-         (s.scanReaderOrder - s.scanReaders[i].order) > (s.scanReaderOrder - victim->order))) {
-      victim = &s.scanReaders[i];
-    }
+  ScanReader *expired = nullptr;
+  for (auto &reader : s.scanReaders) {
+    if (!reader.cursor) return &reader;
+    if (!reader.active) expired = &reader;
   }
-  *victim = {};
-  victim->readerId = readerId;
-  victim->active = true;
-  return *victim;
+  return expired;
 }
 
 inline void resetScanReader(State &s, uint64_t readerId)
@@ -1184,7 +1171,7 @@ inline void sweepStaleScanReaders(State &s)
 {
   for (uint32_t i = 0; i < kScanReadersMax; ++i) {
     if (!s.scanReaders[i].active) continue;
-    if (s.scanReaders[i].stale) s.scanReaders[i] = {};
+    if (s.scanReaders[i].stale) s.scanReaders[i].active = false;
     else s.scanReaders[i].stale = true;
   }
   if (!hasActiveScanReader(s)) s.cursor = 0;
@@ -1538,7 +1525,8 @@ inline Answer handle(State &s, const Identity &id, bool set, Req &rq, const User
     }
     ScanReader *reader = findScanReader(s, readerId);
     const uint32_t idx = reader ? reader->cursor : 0;
-    if (idx >= s.scan.count) {
+    ScanReader *slot = reader ? reader : freeScanReader(s);
+    if (!slot || (reader && !reader->active) || idx >= s.scan.count) {
       if (reader) *reader = {};
       s.cursor = 0;
       ++s.listEnds;
@@ -1550,11 +1538,8 @@ inline Answer handle(State &s, const Identity &id, bool set, Req &rq, const User
     stampScanResult(scratch, s.nowNs);
     a.error = copyOut(rq, io, r, resultBytes(*r), a);
     if (a.error) return a;   // the cursor stays where it is: a faulted record is asked for again (review 2026-11-14 F9)
-    if (!reader) reader = &acquireScanReader(s, readerId);
-    reader->cursor = idx + 1;
-    reader->order = ++s.scanReaderOrder;
-    reader->stale = false;
-    s.cursor = reader->cursor;
+    *slot = {readerId, idx + 1, true, false};
+    s.cursor = slot->cursor;
     ++s.resultsServed;
     return a;
   }
@@ -1715,8 +1700,10 @@ inline void scanEndOwed(ScanEnds &e, ScanEndKind kind, uint32_t serial)
 
 // The radio's last ended ask (`done`): the number of the radio's scans whose ends are due now (each ask's serial is one more
 // than the one before; a serial at or before the last one posted is nothing new).
-inline uint32_t scanEndsFromRadio(ScanEnds &e, uint32_t done)
+inline uint32_t scanEndsFromRadio(ScanEnds &e, uint32_t done, const State &s)
 {
+  // SCAN_DONE wakes a reader. Keep the serial owed until we can publish its snapshot.
+  if (hasActiveScanReader(s)) return 0;
   const uint32_t ahead = e.radioAsked - e.radioDone;   // asks owed
   const uint32_t moved = done - e.radioDone;
   if (!moved || moved > ahead) return 0;

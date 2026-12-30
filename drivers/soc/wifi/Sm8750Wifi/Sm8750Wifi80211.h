@@ -1122,13 +1122,10 @@ void Sm8750Wifi80211::radioScanEnds()
   IOLockLock(fLock);
   sm8750wifi::a80211::sweepStaleScanReaders(*fState);
   const bool changed = scanListChanged(fScanEnds, published);
-  uint32_t due = scanEndsFromRadio(fScanEnds, done);
+  uint32_t due = scanEndsFromRadio(fScanEnds, done, *fState);
   if (changed || due) activityLocked();
   const uint64_t askedAt = fRadioAskAt;
-  if (due) {
-    if (!sm8750wifi::a80211::hasActiveScanReader(*fState)) refreshScanLocked();
-    else fScanEnds.pendingList = true;
-  }
+  if (due) refreshScanLocked();
   const bool power = fState->power;
   const uint32_t networks = fState->scan.count;
   IOLockUnlock(fLock);
