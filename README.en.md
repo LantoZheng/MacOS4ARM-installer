@@ -3,7 +3,7 @@
 
 This repository maintains the tablet installer separately. macOS and its system assets still come from the [upstream project](https://github.com/yzddmr6/onepluspad-2pro-macos). The tablet can check for upstream system and signed installer updates independently, or import a signed ZIP from macOS. Installer releases will appear on this repository's [Releases page](https://github.com/LantoZheng/MacOS4ARM-installer/releases).
 
-The system baseline is in the root `VERSION`; the tablet installer has its own version in `tools/installer/INSTALLER_VERSION`. They are currently 1.0.1 and 1.0.2, respectively.
+The system baseline is in the root `VERSION`; the tablet installer has its own version in `tools/installer/INSTALLER_VERSION`. They are currently 1.1.0 and 1.0.3, respectively.
 
 <div align="center">
 
@@ -105,7 +105,7 @@ Formats, coverage and measurements for each area are in [Capabilities and figure
 | Status | Feature | Notes |
 | :---: | --- | --- |
 | ✅ | Power use and scheduling | About 2% of the battery overnight in standby, about 2 W for the whole tablet when idle with the display on; 30 Hz on a still picture, CPU and GPU frequencies that follow the load, idle hardware powered off |
-| ✅ | Low Power Mode | When turned on in System Settings, the CPU runs at up to about 2.4 GHz and the GPU at up to 342 MHz |
+| ✅ | Low Power Mode | When turned on in System Settings, the CPU runs at up to about 2.4 GHz and the GPU at up to 607 MHz |
 | 🟡 | Sleep and wake | Deep sleep with the chip's core power domain off; the power key, opening the cover, plugging in a charger and a scheduled time wake it, and Wi‑Fi reconnects after wake; no background updates during sleep |
 | ✅ | Battery and charging | SUPERVOOC up to 80 W, direct charging with USB PD chargers that support PPS, other USB PD and QC chargers at 9 V; voltage and current follow the cell temperature, and charging stops when full. A computer's USB port supplies too little power, so the battery still drains |
 | ✅ | Thermal protection | Reads hardware temperatures and throttles automatically when overheating |

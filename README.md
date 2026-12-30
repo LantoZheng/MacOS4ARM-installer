@@ -3,7 +3,7 @@
 
 本仓库单独维护平板安装器。macOS 系统及配套系统资源继续来自[上游项目](https://github.com/yzddmr6/onepluspad-2pro-macos)。平板可分别联网检查系统更新和本仓库的签名安装器更新，也可从 macOS 导入签名 ZIP。安装器发布后会出现在[本仓库 Releases](https://github.com/LantoZheng/MacOS4ARM-installer/releases)。
 
-系统基线版本见根目录 `VERSION`，平板安装器版本见 `tools/installer/INSTALLER_VERSION`。当前两者分别为 1.0.1 和 1.0.2。
+系统基线版本见根目录 `VERSION`，平板安装器版本见 `tools/installer/INSTALLER_VERSION`。当前两者分别为 1.1.0 和 1.0.3。
 
 <div align="center">
 
@@ -105,7 +105,7 @@
 | 状&#8288;态 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;功&#8288;能&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | 说明 |
 | :---: | --- | --- |
 | ✅ | 功耗与调度 | 待机一晚耗电约 2%，亮屏空闲时整机约 2 W；静止画面降到 30 Hz，CPU 与 GPU 按负载调频，空闲的硬件断电 |
-| ✅ | 低电量模式 | 在系统设置里打开后，CPU 最高约 2.4 GHz，GPU 最高 342 MHz |
+| ✅ | 低电量模式 | 在系统设置里打开后，CPU 最高约 2.4 GHz，GPU 最高 607 MHz |
 | 🟡 | 睡眠与唤醒 | 深度睡眠，芯片核心电源域断电；电源键、打开键盘盖、插上充电器和预约的时间都能唤醒，唤醒后 Wi‑Fi 自动重连；睡眠时不在后台更新数据 |
 | ✅ | 电池与充电 | SUPERVOOC 最高 80 W，支持 PPS 的 USB PD 充电器同样直充，其他 USB PD 与 QC 充电器以 9 V 充电；电压与电流随电芯温度调整，充满自动停止。电脑 USB 口供电不足，连接时电量仍会下降 |
 | ✅ | 温度保护 | 读取硬件温度，过热时自动降频 |

@@ -193,6 +193,9 @@ class Server(tablet.Events):
     # Messages.
 
     def send(self, message, remember=True):
+        if message['screen'] == 'wifi':
+            # Even a page replayed from history must not lead back to the pre-install layout after partitioning.
+            message['can_back'] = self.worker is None
         with self.lock:
             self.send_line(json.dumps(message, separators=(',', ':')))
         if remember and message['screen'] not in ('progress', 'error'):
@@ -232,6 +235,9 @@ class Server(tablet.Events):
     def start(self):
         with contextlib.redirect_stdout(self.log):
             try:
+                if self.probe:
+                    self.probe.cleanup()
+                    self.probe = None
                 self.probe = self.make('install', **self.options)
                 self.probe.inspect_local()
                 self.esp = self.probe.read_esp()
@@ -433,7 +439,7 @@ class Server(tablet.Events):
                 return
         # Back from the next screen shows the list, not the connection that has finished.
         self.history[-1] = self.wifi()
-        if self.mode in ('check-update', 'check-installer'):
+        if self.mode in ('check-update', 'check-installer', 'check-local'):
             self.check_for_update()
             return
         self.send(self.confirm())
@@ -569,11 +575,14 @@ class Server(tablet.Events):
         self.progress.finish()
         self.show_progress()
         self.flush_log()
+        if self.mode == 'restore-android' and self.installer.android == 'b':
+            note = 'slot-b'
+        else:
+            note = 'unmarked' if self.installer.boot_unmarked else None
         # The interface sends reboot when its countdown ends or the button is pressed; no countdown over a note to read.
-        unmarked = self.installer.boot_unmarked
         self.send(dict(screen='done', mode=self.mode,
-                       reboot_in=0 if (unmarked or self.mode == 'update-installer') else REBOOT_SECONDS,
-                       reserved=self.reserved(self.installer.args.layout), unmarked=unmarked))
+                       reboot_in=0 if (note or self.mode == 'update-installer') else REBOOT_SECONDS,
+                       reserved=self.reserved(self.installer.args.layout), note=note))
 
     def active_step(self):
         if self.progress is None:
@@ -645,6 +654,11 @@ class Server(tablet.Events):
                 self.check_for_update()
             else:
                 self.send(self.wifi(networks=self.scan()))
+        elif kind == 'change_network' and screen == 'welcome':
+            # Retry the same release channel after joining another network.
+            if self.mode not in ('check-update', 'check-installer', 'check-local'):
+                self.mode = 'check-update'
+            self.send(self.wifi(networks=self.scan()))
         elif kind == 'mode' and action.get('value') != 'update-installer':
             self.mode = action['value']
             self.change = self.target_release = None
@@ -694,7 +708,8 @@ class Server(tablet.Events):
             # The countdown and the button may both send it: the first one counts.
             self.stopping = True
             self.flush_log()
-            self.reboot_command(kind)
+            in_b = kind == 'reboot' and self.current() and self.current().get('note') == 'slot-b'
+            self.reboot_command('reboot-bootloader' if in_b else kind)
 
     def back(self):
         """From an error, the screen before it; elsewhere, the screen before this one."""

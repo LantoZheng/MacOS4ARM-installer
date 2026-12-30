@@ -17,15 +17,15 @@ import online_update as update
 
 class SystemReleases(unittest.TestCase):
     def setUp(self):
-        self.base = update.UPSTREAM + 'v1.0.1'
-        self.entry = dict(tag_name='v1.0.1', assets=[dict(name=name, browser_download_url=self.base + '/' + name)
+        self.base = update.UPSTREAM + 'v1.1.0'
+        self.entry = dict(tag_name='v1.1.0', assets=[dict(name=name, browser_download_url=self.base + '/' + name)
                                                   for name in sorted(update.REQUIRED)])
-        self.manifest = dict(format=1, version='1.0.1', archives={
+        self.manifest = dict(format=1, version='1.1.0', archives={
             role: dict(filename=name, sha256=hashlib.sha256(name.encode()).hexdigest())
             for role, name in update.ARCHIVES.items()})
         self.responses = {update.RELEASES_API: json.dumps([self.entry]).encode()}
         for name in ('apple.lock.toml', 'kernel-build.lock.toml'):
-            self.responses[update.RAW + 'v1.0.1/pins/' + name] = (REPO / 'pins' / name).read_bytes()
+            self.responses[update.RAW + 'v1.1.0/pins/' + name] = (REPO / 'pins' / name).read_bytes()
         self.seal()
         self.asked = []
 
@@ -49,19 +49,19 @@ class SystemReleases(unittest.TestCase):
             return update.latest_release()
 
     def future(self, files=()):
-        self.base = update.UPSTREAM + 'v1.0.2'
-        self.responses = {key.replace('v1.0.1', 'v1.0.2'): value.replace(b'v1.0.1', b'v1.0.2')
+        self.base = update.UPSTREAM + 'v1.1.1'
+        self.responses = {key.replace('v1.1.0', 'v1.1.1'): value.replace(b'v1.1.0', b'v1.1.1')
                           for key, value in self.responses.items()}
-        self.manifest['version'] = '1.0.2'
+        self.manifest['version'] = '1.1.1'
         self.seal()
-        self.compare_url = update.RELEASES_API.rsplit('/', 1)[0] + '/compare/v1.0.1...v1.0.2'
+        self.compare_url = update.RELEASES_API.rsplit('/', 1)[0] + '/compare/v1.1.0...v1.1.1'
         self.comparison = dict(status='ahead', total_commits=1, files=list(files), commits=[dict(sha='a' * 40)])
         self.responses[self.compare_url] = json.dumps(self.comparison).encode()
 
     def test_newer_compatible_system_uses_one_compare_and_returns_revision(self):
         self.future([dict(filename='drivers/soc/gpu/driver.cpp')])
         result = self.discover()
-        self.assertEqual((result['version'], result['revision']), ('1.0.2', 'a' * 12))
+        self.assertEqual((result['version'], result['revision']), ('1.1.1', 'a' * 12))
         self.assertEqual(self.asked.count(self.compare_url), 1)
 
     def test_assembly_file_changes_and_renames_require_installer_update(self):
@@ -86,7 +86,7 @@ class SystemReleases(unittest.TestCase):
                     self.discover()
 
     def test_returns_verified_system_assets_without_fetching_installer(self):
-        self.assertEqual(self.discover(), dict(version='1.0.1', assets=self.base, sums=self.sums))
+        self.assertEqual(self.discover(), dict(version='1.1.0', assets=self.base, sums=self.sums))
         self.assertEqual(len(self.asked), 5)
         self.assertFalse(any(url.endswith('installer.img') for url in self.asked))
 
@@ -101,10 +101,10 @@ class SystemReleases(unittest.TestCase):
 
     def test_newest_complete_stable_release_is_selected(self):
         older = copy.deepcopy(self.entry)
-        older['tag_name'] = 'v1.0.0'
+        older['tag_name'] = 'v1.0.9'
         for asset in older['assets']:
-            asset['browser_download_url'] = asset['browser_download_url'].replace('v1.0.1', 'v1.0.0')
-        self.assertEqual(self.discover([older, self.entry])['version'], '1.0.1')
+            asset['browser_download_url'] = asset['browser_download_url'].replace('v1.1.0', 'v1.0.9')
+        self.assertEqual(self.discover([older, self.entry])['version'], '1.1.0')
 
     def test_damaged_manifest_is_rejected(self):
         self.responses[self.base + '/prebuilt-manifest.json'] += b' '
@@ -112,7 +112,7 @@ class SystemReleases(unittest.TestCase):
             self.discover()
 
     def test_changed_manifest_format_or_version_is_rejected(self):
-        for key, value in (('format', 2), ('version', '1.0.0')):
+        for key, value in (('format', 2), ('version', '1.0.9')):
             with self.subTest(key=key):
                 original = self.manifest[key]
                 self.manifest[key] = value
@@ -144,7 +144,7 @@ class SystemReleases(unittest.TestCase):
     def test_changed_apple_or_build_pins_require_local_installer_update(self):
         for name in ('apple.lock.toml', 'kernel-build.lock.toml'):
             with self.subTest(name=name):
-                url = update.RAW + 'v1.0.1/pins/' + name
+                url = update.RAW + 'v1.1.0/pins/' + name
                 saved = self.responses[url]
                 self.responses[url] = b'changed = true\n'
                 with self.assertRaisesRegex(ValueError, name + '; update the local installer'):
@@ -153,9 +153,9 @@ class SystemReleases(unittest.TestCase):
 
     def test_toml_line_endings_do_not_change_compatibility(self):
         for name in ('apple.lock.toml', 'kernel-build.lock.toml'):
-            url = update.RAW + 'v1.0.1/pins/' + name
+            url = update.RAW + 'v1.1.0/pins/' + name
             self.responses[url] = self.responses[url].replace(b'\r\n', b'\n')
-        self.assertEqual(self.discover()['version'], '1.0.1')
+        self.assertEqual(self.discover()['version'], '1.1.0')
 
 
 class InstallerReleases(unittest.TestCase):
@@ -165,10 +165,10 @@ class InstallerReleases(unittest.TestCase):
                 browser_download_url=update.INSTALLER_ASSETS + 'v' + version + '/MacOS4ARM.zip')])
             result.update(changes)
             return result
-        entries = [entry('1.0.2'), entry('2.0.0', draft=True), entry('3.0.0', prerelease=True),
+        entries = [entry('1.1.1'), entry('2.0.0', draft=True), entry('3.0.0', prerelease=True),
                    entry('4.0.0', assets=[])]
         with mock.patch.object(update, 'read', return_value=json.dumps(entries).encode()) as read:
-            self.assertEqual(update.latest_installer()['version'], '1.0.2')
+            self.assertEqual(update.latest_installer()['version'], '1.1.1')
             read.assert_called_once_with(update.INSTALLER_API)
         with mock.patch.object(update, 'read', return_value=b'[]'):
             self.assertIsNone(update.latest_installer())
