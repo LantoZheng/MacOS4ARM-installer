@@ -50,24 +50,22 @@ def version():
     return state.hexdigest()
 
 
-def _container_compile():
-    work = Path('/build/rotate')
-    sdk = os.environ['MACOS_SDK']
+def compile_agent(work, sdk, compiler, ld, signer):
     includes = [arg for d in (*INCLUDES, work) for arg in ('-I', d)]
     objects = []
     for source in SOURCES:
         obj = work / (source.stem + '.o')
         flags = ['-fobjc-arc', '-fblocks'] if source.suffix == '.m' else []
-        subprocess.run(['/usr/bin/ccache', '/usr/lib/llvm-21/bin/clang', '-target', 'arm64e-apple-macos14.0',
+        subprocess.run([*compiler, '-target', 'arm64e-apple-macos14.0',
                         '-isysroot', sdk, '-Wall', '-Wextra', '-Werror', '-O2', *flags,
                         *includes, '-c', source, '-o', obj], check=True)
         objects.append(obj)
     binary = work / NAME
-    subprocess.run(['/opt/apple-toolchain/bin/aarch64-apple-darwin-ld', '-arch', 'arm64e', '-platform_version',
+    subprocess.run([ld, '-arch', 'arm64e', '-platform_version',
                     'macos', '14.0', '26.1', '-syslibroot', sdk, '-o', binary, *objects,
                     '-framework', 'Foundation', '-framework', 'CoreFoundation', '-framework', 'CoreGraphics',
                     '-framework', 'IOKit', '-lobjc', '-lSystem'], check=True)
-    subprocess.run(['/usr/local/bin/rcodesign', 'sign', '--config-file', '/dev/null',
+    subprocess.run([signer, 'sign', '--config-file', '/dev/null',
                     '--binary-identifier', 'org.erhai.sm8750-rotated', binary], check=True)
 
 
@@ -119,4 +117,5 @@ def trust(output, base_trustcache):
 
 
 if __name__ == '__main__':
-    _container_compile()
+    compile_agent(Path('/build/rotate'), os.environ['MACOS_SDK'], ['/usr/bin/ccache', '/usr/lib/llvm-21/bin/clang'],
+                  '/opt/apple-toolchain/bin/aarch64-apple-darwin-ld', '/usr/local/bin/rcodesign')

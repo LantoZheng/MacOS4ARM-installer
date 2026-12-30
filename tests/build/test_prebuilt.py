@@ -292,6 +292,20 @@ class PrebuiltTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'does not match this repository checkout'):
                 self.prebuilt['hydrate'](str(dist), inputs, root / 'out', self.build)
 
+    def test_wifi_linker_matches_the_build_host(self):
+        wifi = runpy.run_path(str(REPO / 'tools/build-support/wifi.py'))
+        for host in ('darwin', 'linux'):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(sys, 'platform', host), patch.object(subprocess, 'run') as run:
+                work = Path(tmp)
+                wifi['compile_services'](work, work / 'sdk', 'clang')
+                self.assertEqual(run.call_count, 2 * len(wifi['BIN']))
+                for compile_call, link_call in zip(run.call_args_list[::2], run.call_args_list[1::2]):
+                    self.assertEqual(compile_call.args[0][0], 'clang' if host == 'darwin' else '/usr/bin/ccache')
+                    self.assertEqual('-fuse-ld=lld' in link_call.args[0], host == 'linux')
+                    self.assertEqual('-Wl,-adhoc_codesign' in link_call.args[0], host == 'linux')
+                    self.assertIn(work / 'sdk', link_call.args[0])
+
     def test_source_preflight_uses_container_compilers(self):
         check = runpy.run_path(str(REPO / 'tools/build-support/preflight.py'))['check']
         missing = ('make', 'cc', 'gcc-13', 'docker')

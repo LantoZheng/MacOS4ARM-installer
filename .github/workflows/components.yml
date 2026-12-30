@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+name: Build system components
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Compare driver and userland sources against this commit
+        required: true
+        default: '5b42119159453f17796f440bab5b5411f340e31d'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS arm64 services
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.1.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build and verify native services
+        run: |
+          set -euo pipefail
+          archive=apple-codesign-0.29.0-aarch64-apple-darwin.tar.gz
+          curl -fsSL "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "d1a532150adaf90048260d76359261aa716abafc45c53c5dc18845029184334a  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" --strip-components 1
+          export SIGNER="$RUNNER_TEMP/rcodesign"
+          SDK=$(xcrun --sdk macosx --show-sdk-path)
+          CC=$(xcrun --find clang)
+          LD=$(xcrun --find ld)
+          export SDK CC LD
+          python3 tools/build-support/macos-components.py "$RUNNER_TEMP/products"
+          tar -C "$RUNNER_TEMP/products" -czf macos-components.tar.gz wifi/install rotate/install osk/install video-service/install
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-components-${{ github.sha }}
+          path: macos-components.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  ui:
+    name: Installer UI - Linux arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ERHAI_PULL_IMAGE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build and verify the static touchscreen application
+        run: |
+          set -euo pipefail
+          python3 boot/installer/ui/build "$RUNNER_TEMP/ui"
+          cd "$RUNNER_TEMP/ui"
+          file erhai-installer-ui | grep 'ARM aarch64.*statically linked'
+          test -s NotoSansCJKsc-Regular.otf
+          tar -czf "$GITHUB_WORKSPACE/installer-ui.tar.gz" erhai-installer-ui NotoSansCJKsc-Regular.otf licenses
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-ui-${{ github.sha }}
+          path: installer-ui.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  drivers:
+    name: Driver and userland host tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mtools libssl-dev libfdt-dev gcc-aarch64-linux-gnu llvm
+      - name: Compile and run the affected suites once at HEAD
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          python3 - <<'PY'
+          import os, runpy
+          check = runpy.run_path('tools/pr-check')
+          git = check['git']
+          base = git('rev-parse', '--verify', '--end-of-options', os.environ['BASE'] + '^{commit}').strip()
+          head = git('rev-parse', 'HEAD').strip()
+          diff = check['parse_diff'](git('diff', '--no-ext-diff', '-M', base, head, '--', 'drivers', 'userland'))
+          if not diff:
+              raise SystemExit('No driver or userland changes since the specified base')
+          check['check_tests']([(head, head[:7], '')], {head: diff}, release=True)
+          print(*check['lines'](), sep='\n')
+          if check['lines']('FAIL'):
+              raise SystemExit(1)
+          PY

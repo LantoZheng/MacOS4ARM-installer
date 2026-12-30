@@ -75,16 +75,16 @@ def artifacts_version():
     return state.hexdigest()
 
 
-def compile_services():
-    work = Path('/build/wifi')
+def compile_services(work=Path('/build/wifi'), sdk=Path('/sdk'), cc='/usr/lib/llvm-21/bin/clang'):
+    native = sys.platform == 'darwin'
+    compiler = [cc] if native else ['/usr/bin/ccache', cc]
+    link_flags = [] if native else ['-fuse-ld=lld', '-Wl,-adhoc_codesign']
     root = work / 'install'
     output = root / 'usr/local/libexec'
     plists = root / 'Library/LaunchDaemons'
     plists.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     (work / 'WifiFiles.inc').write_text(''.join(f'{{"{f["name"]}", {f["size"]}}},\n' for f in board()['CONFIG']['wifi']['firmware']))
-    sdk = Path('/sdk')
-    cc = '/usr/lib/llvm-21/bin/clang'
     frameworks = {'wcn7860-firmware': ['CoreFoundation', 'IOKit'],
                   'sm8750-wifi-supplicant': [], 'sm8750-wifi-controls': ['CoreFoundation', 'SystemConfiguration', 'IOKit'],
                   'sm8750-wifi-join': ['Foundation', 'CoreWLAN', 'Security', 'CoreLocation', 'IOKit', 'CoreFoundation']}
@@ -94,10 +94,10 @@ def compile_services():
         code = SERVICES / 'firmware.c' if name == BIN[0] else folder / (name + ('.m' if objc else '.c'))
         flags = ['-fobjc-arc'] if objc else []
         obj = work / (name + '.o')
-        subprocess.run(['/usr/bin/ccache', cc, '-target', 'arm64-apple-macos14.0', '-isysroot', sdk, '-O2',
+        subprocess.run([*compiler, '-target', 'arm64-apple-macos14.0', '-isysroot', sdk, '-O2',
                         '-Wall', '-Wextra', '-I', SERVICES, '-I', work, *flags, '-c', code, '-o', obj], check=True)
-        subprocess.run([cc, '-target', 'arm64-apple-macos14.0', '-isysroot', sdk, '-fuse-ld=lld',
-                        '-Wl,-adhoc_codesign', obj, *(v for f in frameworks[name] for v in ('-framework', f)),
+        subprocess.run([cc, '-target', 'arm64-apple-macos14.0', '-isysroot', sdk, *link_flags,
+                        obj, *(v for f in frameworks[name] for v in ('-framework', f)),
                         '-o', output / name], check=True)
         if name == BIN[0]:
             job = dict(Label='org.erhai.wcn7860-firmware', ProgramArguments=['/usr/local/libexec/' + name],
